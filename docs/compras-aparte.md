@@ -1,5 +1,14 @@
 # El Sistema de Compras, aparte del de Costos
 
+> **Estado al 30/11/2026:** en producción. MDF: https://compras-mdf.onrender.com ·
+> Falube: https://compras-falube.onrender.com, un servicio cada uno en la cuenta
+> de Render de las galas (la de Costos llegó al tope de 25 servicios), con bases
+> `compras_mdf` y `compras_falube` en el mismo MySQL de Aiven que Costos. En
+> producción el circuito nunca se había usado: la mudanza trajo solo los
+> proveedores (51 MDF, 96 Falube); los usuarios de compras de MDF y los rubros y
+> el glosario salieron de la copia local de marzo. Falta prender
+> `COMPRAS_SEPARADO` en los dos Costos.
+
 Pedido de José (29/11/2026): separar el flujo de las contadoras y los socios
 que trabajan en **Costos**, del circuito de
 compras (jefe de obra, control de gestión y compras), que pasa a ser el
