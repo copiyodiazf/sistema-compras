@@ -23,8 +23,11 @@ quiera mirar Compras necesita una cuenta de Compras.
 - Base: MySQL local (XAMPP) para desarrollo (`comprasmdf`); en producción una
   base propia (`compras_mdf`) en el mismo MySQL de Aiven que Costos.
 - Deploy: Render, cuenta de las galas (la de Costos llegó al tope de 25
-  servicios), con auto-deploy desde `master` de este repositorio (público: esa
-  cuenta no tiene GitHub conectado). En producción desde el 30/11/2026:
+  servicios), desde `master` de este repositorio (público: esa cuenta no tiene
+  GitHub conectado). **No se despliega solo al subir código**: sin GitHub
+  conectado Render no se entera del push. Hay que desplegar a mano cada uno
+  (panel de Render → *Manual Deploy* → *Deploy latest commit*, o la API con
+  `POST /v1/services/{id}/deploys`). En producción desde el 30/11/2026:
   `compras-mdf.onrender.com` y `compras-falube.onrender.com`. `render.yaml` y el
   paso a paso en `docs/compras-aparte.md`.
 
