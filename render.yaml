@@ -30,7 +30,9 @@ services:
     region: virginia
     plan: starter
     # Desde la raíz del repositorio: compila la página y deja listo el servidor.
-    buildCommand: cd compras-frontend && npm ci && npm run build && cd ../compras-backend && npm ci
+    # --include=dev: con NODE_ENV=production, npm ci no instala Vite (que
+    # compila la página) y el build falla con "vite: not found".
+    buildCommand: cd compras-frontend && npm ci --include=dev && npm run build && cd ../compras-backend && npm ci
     startCommand: cd compras-backend && npm start
     healthCheckPath: /api/salud
     envVars:
@@ -112,7 +114,9 @@ services:
     region: virginia
     plan: starter
     # Desde la raíz del repositorio: compila la página y deja listo el servidor.
-    buildCommand: cd compras-frontend && npm ci && npm run build && cd ../compras-backend && npm ci
+    # --include=dev: con NODE_ENV=production, npm ci no instala Vite (que
+    # compila la página) y el build falla con "vite: not found".
+    buildCommand: cd compras-frontend && npm ci --include=dev && npm run build && cd ../compras-backend && npm ci
     startCommand: cd compras-backend && npm start
     healthCheckPath: /api/salud
     envVars:
