@@ -1,0 +1,187 @@
+# Despliegue del Sistema de Compras en Render.
+#
+# Un servicio por empresa (compras-mdf, compras-falube): el servidor sirve
+# también la página. Cada uno con su propia base (compras_mdf, compras_falube,
+# en el mismo MySQL de Aiven que el Sistema de Costos de esa empresa), su
+# propio JWT_SECRET y la CLAVE_ENTRE_SISTEMAS que comparte con su Costos.
+#
+# Las marcadas `sync: false` se cargan a mano en el panel del servicio: son
+# contraseñas o valores distintos por empresa. El paso a paso, en
+# docs/compras-aparte.md.
+
+services:
+  # ═══════════════════════════════════════════════════════════════════════
+  #  SISTEMA DE COMPRAS — MDF
+  #
+  #  Aparte del Sistema de Costos desde el 29/11/2026: su propia base, su
+  #  propia página, sus propios usuarios (jefe de obra, control de gestión y
+  #  compras) y sus propias obras. Con Costos solo comparte los proveedores con
+  #  CUIT, servidor a servidor, con CLAVE_ENTRE_SISTEMAS. Ver docs/compras-aparte.md.
+  #
+  #  UN solo servicio: el servidor sirve también la página (compras-frontend se
+  #  compila en el build). Va en la cuenta de Render de las galas (la de Costos
+  #  llegó al tope de 25 servicios del plan Hobby), desde este repositorio
+  #  (copiyodiazf/sistema-compras).
+  # ═══════════════════════════════════════════════════════════════════════
+
+  - type: web
+    name: compras-mdf
+    runtime: node
+    region: virginia
+    plan: starter
+    # Desde la raíz del repositorio: compila la página y deja listo el servidor.
+    buildCommand: cd compras-frontend && npm ci && npm run build && cd ../compras-backend && npm ci
+    startCommand: cd compras-backend && npm start
+    healthCheckPath: /api/salud
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Sin esto el servidor no crea las tablas (la base nace vacía).
+      - key: MIGRAR_EN_ARRANQUE
+        value: "true"
+      - key: FRONTEND_URL
+        value: https://compras-mdf.onrender.com
+      - key: EMPRESA_NOMBRE
+        value: MDF Obras Civiles
+      - key: EMPRESA_NOMBRE_CORTO
+        value: MDF
+      - key: EMPRESA_RAZON_SOCIAL
+        value: MDF OBRAS CIVILES S.R.L.
+      # La marca de la página (se usa al compilarla). Sin VITE_API_URL: la
+      # página le pide a este mismo servidor.
+      - key: VITE_EMPRESA_NOMBRE
+        value: MDF Obras Civiles
+      - key: VITE_EMPRESA_NOMBRE_CORTO
+        value: MDF
+      - key: VITE_EMPRESA_RAZON_SOCIAL
+        value: MDF OBRAS CIVILES S.R.L.
+      - key: VITE_EMPRESA_LOGO
+        value: /logo-mdf.jpg
+
+      # ⚠️ Una base NUEVA, solo de Compras (compras_mdf, en el mismo MySQL de
+      # Aiven que Costos): ni la de Costos ni la de la otra empresa. Y un
+      # JWT_SECRET propio: con el de Costos, una sesión de un sistema abriría el otro.
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_NAME
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+
+      # Con Costos se comparten los proveedores con CUIT (las obras son de cada sistema).
+      - key: COSTOS_API
+        value: https://costos-mdf-backend.onrender.com/api
+      - key: CLAVE_ENTRE_SISTEMAS
+        sync: false
+
+      # Correo, WhatsApp e IA: los mismos que tenga costos-mdf-backend.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false
+
+  # ═══════════════════════════════════════════════════════════════════════
+  #  SISTEMA DE COMPRAS — FALUBE
+  #
+  #  Aparte del Sistema de Costos desde el 29/11/2026: su propia base, su
+  #  propia página, sus propios usuarios (jefe de obra, control de gestión y
+  #  compras) y sus propias obras. Con Costos solo comparte los proveedores con
+  #  CUIT, servidor a servidor, con CLAVE_ENTRE_SISTEMAS. Ver docs/compras-aparte.md.
+  #
+  #  UN solo servicio: el servidor sirve también la página (compras-frontend se
+  #  compila en el build). Va en la cuenta de Render de las galas (la de Costos
+  #  llegó al tope de 25 servicios del plan Hobby), desde este repositorio
+  #  (copiyodiazf/sistema-compras).
+  # ═══════════════════════════════════════════════════════════════════════
+
+  - type: web
+    name: compras-falube
+    runtime: node
+    region: virginia
+    plan: starter
+    # Desde la raíz del repositorio: compila la página y deja listo el servidor.
+    buildCommand: cd compras-frontend && npm ci && npm run build && cd ../compras-backend && npm ci
+    startCommand: cd compras-backend && npm start
+    healthCheckPath: /api/salud
+    envVars:
+      - key: NODE_ENV
+        value: production
+      # Sin esto el servidor no crea las tablas (la base nace vacía).
+      - key: MIGRAR_EN_ARRANQUE
+        value: "true"
+      - key: FRONTEND_URL
+        value: https://compras-falube.onrender.com
+      - key: EMPRESA_NOMBRE
+        value: Falube Constructora
+      - key: EMPRESA_NOMBRE_CORTO
+        value: Falube
+      - key: EMPRESA_RAZON_SOCIAL
+        value: FALUBE CONSTRUCTORA S.R.L.
+      # La marca de la página (se usa al compilarla). Sin VITE_API_URL: la
+      # página le pide a este mismo servidor.
+      - key: VITE_EMPRESA_NOMBRE
+        value: Falube Constructora
+      - key: VITE_EMPRESA_NOMBRE_CORTO
+        value: Falube
+      - key: VITE_EMPRESA_RAZON_SOCIAL
+        value: FALUBE CONSTRUCTORA S.R.L.
+      - key: VITE_EMPRESA_LOGO
+        value: /logo-falube.jpg
+      - key: VITE_COLOR_ACENTO
+        value: "#735716"
+      - key: VITE_COLOR_FONDO
+        value: "#F5F0E4"
+      - key: VITE_COLOR_SUPERFICIE
+        value: "#FFFDF7"
+      - key: VITE_COLOR_SUPERFICIE_2
+        value: "#E4D9BE"
+      - key: VITE_COLOR_TEXTO
+        value: "#2A2418"
+      - key: VITE_COLOR_TEXTO_SUAVE
+        value: "#6B6252"
+
+      # ⚠️ Una base NUEVA, solo de Compras (compras_falube, en el mismo MySQL de
+      # Aiven que Costos): ni la de Costos ni la de la otra empresa. Y un
+      # JWT_SECRET propio: con el de Costos, una sesión de un sistema abriría el otro.
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        sync: false
+      - key: DB_NAME
+        sync: false
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: JWT_SECRET
+        sync: false
+
+      # Con Costos se comparten los proveedores con CUIT (las obras son de cada sistema).
+      - key: COSTOS_API
+        value: https://costos-falube-backend.onrender.com/api
+      - key: CLAVE_ENTRE_SISTEMAS
+        sync: false
+
+      # Correo, WhatsApp e IA: los mismos que tenga costos-falube-backend.
+      - key: SMTP_HOST
+        sync: false
+      - key: SMTP_PORT
+        sync: false
+      - key: SMTP_USER
+        sync: false
+      - key: SMTP_PASS
+        sync: false
+      - key: ANTHROPIC_API_KEY
+        sync: false

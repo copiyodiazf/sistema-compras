@@ -1,0 +1,27 @@
+# Dependencias
+node_modules/
+**/node_modules/
+
+# Variables de entorno (secretos): el .env de trabajo y el de la mudanza
+.env
+**/.env
+.env.*
+**/.env.*
+!.env.example
+!**/.env.example
+
+# Builds
+dist/
+**/dist/
+.vite/
+
+# Logs y temporales
+*.log
+logs/
+**/logs/
+npm-debug.log*
+.DS_Store
+
+# Claves de la API de Render (se cargan a mano, nunca por chat)
+.render-key
+.render-key-*

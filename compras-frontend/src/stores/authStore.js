@@ -1,0 +1,99 @@
+import { defineStore } from "pinia";
+import { jwtDecode } from "jwt-decode";
+
+// La sesión del Sistema de Compras. Es otra que la de Costos: otro servidor,
+// otra clave de firma, otros usuarios. Un token de Costos no sirve acá.
+//
+// Los roles (los mismos que el servidor, middlewares/authorization.js):
+//   admin            da de alta a los usuarios y puede todo lo de compras
+//   jefe_obra        crea las notas de pedido
+//   control_gestion  aprueba o rechaza las notas
+//   compras          cotiza y arma el cuadro comparativo
+
+function readTokenFromStorage() {
+  const token = localStorage.getItem("token");
+  if (token) {
+    try {
+      const decoded = jwtDecode(token);
+      if (decoded.exp * 1000 > Date.now()) {
+        const rol = (decoded.rol || decoded.role || "").toLowerCase().trim();
+        return { token, user: decoded, role: rol };
+      } else {
+        localStorage.removeItem("token");
+      }
+    } catch {
+      localStorage.removeItem("token");
+    }
+  }
+  return { token: null, user: null, role: null };
+}
+
+// Al vencer el token (8 h) la pantalla salía igual "logueada": todo fallaba y
+// las listas quedaban vacías como si no hubiera nada. Ahora se cierra sola.
+let vencimiento = null;
+function programarVencimiento(decoded) {
+  clearTimeout(vencimiento);
+  const faltan = (decoded?.exp || 0) * 1000 - Date.now();
+  if (faltan <= 0) return;
+  vencimiento = setTimeout(() => {
+    localStorage.removeItem("token");
+    window.location.replace("/");
+  }, Math.min(faltan, 2 ** 31 - 1));
+}
+
+const initialState = readTokenFromStorage();
+if (initialState.user) programarVencimiento(initialState.user);
+
+const tiene = (state, roles) => !!state.role && roles.includes(state.role.toLowerCase().trim());
+
+export const useAuthStore = defineStore("auth", {
+  state: () => ({
+    token: initialState.token,
+    user: initialState.user,
+    role: initialState.role,
+  }),
+  getters: {
+    isLoggedIn: (state) => !!state.token,
+    isAdmin: (state) => tiene(state, ["admin"]),
+    isJefeObra: (state) => tiene(state, ["jefe_obra"]),
+    isControlGestion: (state) => tiene(state, ["control_gestion"]),
+    isCompras: (state) => tiene(state, ["compras"]),
+    // Las pantallas copiadas de Costos preguntan por "canModify" (imprimir la
+    // solicitud). Acá no hay operador: es el administrador.
+    canModify: (state) => tiene(state, ["admin"]),
+    // Todos los de este sistema ven las notas de pedido.
+    canAccessNotas: (state) => tiene(state, ["admin", "jefe_obra", "control_gestion", "compras"]),
+    canCreateNota: (state) => tiene(state, ["admin", "jefe_obra"]),
+    canManageGlosario: (state) => tiene(state, ["admin", "jefe_obra"]),
+    canApproveNota: (state) => tiene(state, ["admin", "control_gestion"]),
+    canManageProveedores: (state) => tiene(state, ["admin", "compras"]),
+    canViewProveedores: (state) => tiene(state, ["admin", "compras", "control_gestion"]),
+    canEnterCotizaciones: (state) => tiene(state, ["admin", "compras"]),
+    canVerCuadros: (state) => tiene(state, ["admin", "compras"]),
+    // Las obras son de Compras: las dan de alta el administrador y el jefe de obra.
+    canManageObras: (state) => tiene(state, ["admin", "jefe_obra"]),
+  },
+  actions: {
+    loadUserFromToken(token) {
+      if (token) {
+        try {
+          const decoded = jwtDecode(token);
+          const rol = (decoded.rol || decoded.role || "").toLowerCase().trim();
+          this.user = decoded;
+          this.role = rol;
+          this.token = token;
+          programarVencimiento(decoded);
+        } catch {
+          this.logout();
+        }
+      }
+    },
+    logout() {
+      localStorage.removeItem("token");
+      this.user = null;
+      this.role = null;
+      this.token = null;
+      window.location.replace("/");
+    },
+  },
+});

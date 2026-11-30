@@ -1,0 +1,500 @@
+/* =======================
+   DESIGN TOKENS — tema claro.
+
+   Los valores de acá son los de MDF, que es la empresa por defecto. Falube
+   los pisa desde aplicarMarca() con los suyos, así que este bloque es la
+   ÚNICA parte del CSS donde se escribe un color de marca a mano.
+
+   Si se escribe uno afuera, esa pantalla se queda con los colores de MDF en
+   la otra empresa, y no lo nota nadie hasta que alguien la abre.
+
+   MDF: índigo #2D2D7E sobre lavanda claro #E8EBF8
+======================= */
+:root {
+  /* El acento en componentes, para sombras y bordes translúcidos:
+     rgba(var(--accent-rgb), 0.12). Con el hex no se le puede poner alfa. */
+  --accent-rgb:        45, 45, 126;
+  --color-bg:          #E8EBF8;
+  --color-surface:     #F5F7FF;
+  --color-surface-2:   #D8DCF0;
+  --color-accent:      #2D2D7E;
+  --color-accent-dim:  rgba(45, 45, 126, 0.14);
+  --color-text:        #1A1A3E;
+  --color-text-muted:  #5A6080;
+  --color-green:       #15803d;
+  --color-blue:        #3B5FCC;
+  --color-yellow:      #b45309;
+  --color-red:         #dc2626;
+  --color-indigo:      #2D2D7E;
+  --radius-md:         10px;
+  --radius-btn:        10px;
+  --shadow-card:       0 4px 16px rgba(45, 45, 126, 0.10);
+  --transition-fast:   0.15s ease;
+  --transition-med:    0.25s ease;
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+img { max-width: 100%; height: auto; }
+
+.dashboard {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+  background-color: var(--color-bg);
+  color: var(--color-text);
+}
+
+/* HEADER */
+.header {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 14px;
+  background: rgba(245, 247, 255, 0.94);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  box-shadow: 0 2px 12px rgba(var(--accent-rgb), 0.10);
+  border-bottom: 2px solid rgba(var(--accent-rgb), 0.12);
+  position: sticky;
+  top: 0;
+  z-index: 80;
+  min-height: 76px;
+}
+
+.logo {
+  width: 260px;
+  max-height: 110px;
+  object-fit: contain;
+  filter: drop-shadow(0 2px 6px rgba(var(--accent-rgb), 0.12));
+  transition: filter var(--transition-med);
+}
+.logo:hover { filter: drop-shadow(0 4px 12px rgba(var(--accent-rgb), 0.28)); }
+
+.header-main-area {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 8px;
+  flex: 1;
+  min-width: 220px;
+}
+
+.main-dashboard-title {
+  font-size: 1.6rem;
+  font-weight: 900;
+  text-align: center;
+  color: var(--color-accent);
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  text-shadow: 0 1px 6px rgba(var(--accent-rgb), 0.18);
+  margin: 0;
+  line-height: 1.1;
+}
+
+.action-buttons-container {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+/* BOTONES */
+.btn-action {
+  position: relative;
+  overflow: hidden;
+  border: 0;
+  border-radius: var(--radius-btn);
+  padding: 10px 12px;
+  font-weight: 800;
+  cursor: pointer;
+  color: #ffffff;
+  background: var(--color-indigo);
+  transition: filter var(--transition-fast), transform var(--transition-fast), box-shadow var(--transition-fast);
+}
+.btn-action:hover {
+  filter: brightness(1.12);
+  box-shadow: 0 4px 14px rgba(var(--accent-rgb), 0.30);
+}
+.btn-action:active { transform: scale(0.96); }
+
+.btn-create-obra { background: #15803d; }
+
+/* Volver al panel: el logo, el título y un botón propio. Antes, una vez
+   adentro de una obra, la única forma de volver al inicio era el botón
+   "atrás" del navegador. */
+.ir-al-panel { display: inline-flex; text-decoration: none; }
+.titulo-link { color: inherit; text-decoration: none; }
+.titulo-link:hover { text-decoration: underline; text-underline-offset: 4px; }
+.btn-panel { background: var(--color-accent); }
+.btn-panel.activo { box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.55); }
+.btn-info        { background: var(--color-blue); }
+.btn-user        { background: #6D28D9; }
+.btn-admin       { background: #b45309; }
+.btn-cheques     { background: #0e7490; }
+/* Ingresos en verde: es la plata que entra. Gastos va en naranja, la que sale. */
+.btn-ingresos    { background: #15803d; }
+.btn-whatsapp    { background: #25D366; }
+.btn-action:disabled { opacity: 0.65; cursor: not-allowed; }
+.btn-action.active { box-shadow: inset 0 -3px 0 rgba(255,255,255,0.5), 0 4px 14px rgba(var(--accent-rgb),0.30); filter: brightness(1.1); }
+.btn-notas       { background: #1e3a8a; }
+.btn-proveedores { background: #065f46; }
+.btn-rubros      { background: #713f12; }
+
+/* PERFIL + LOGOUT */
+.user-profile-widget {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: center;
+  gap: 6px;
+  min-width: 170px;
+}
+.welcome-text { font-size: 0.85rem; color: var(--color-text-muted); margin: 0; }
+.user-name    { font-size: 1.05rem; font-weight: 900; color: var(--color-accent); margin: 0; }
+
+.btn-logout-visible {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-btn);
+  border: 1px solid rgba(var(--accent-rgb), 0.25);
+  background: rgba(var(--accent-rgb), 0.07);
+  color: var(--color-text);
+  font-weight: 700;
+  cursor: pointer;
+  line-height: 1;
+  transition: background var(--transition-fast), border-color var(--transition-fast), transform var(--transition-fast);
+}
+.btn-logout-visible:hover { background: rgba(220, 38, 38, 0.08); border-color: rgba(220, 38, 38, 0.45); color: #dc2626; }
+.btn-logout-visible:active { transform: scale(0.96); }
+.logout-icon { font-size: 18px; }
+.logout-text { font-size: 13px; letter-spacing: 0.02em; }
+
+.hamburger {
+  display: none;
+  font-size: 1.6rem;
+  background: none;
+  border: none;
+  color: var(--color-accent);
+  cursor: pointer;
+  transition: transform var(--transition-fast);
+}
+.hamburger:active { transform: scale(0.9); }
+
+/* LAYOUT */
+.main-content {
+  display: flex;
+  flex: 1;
+  min-height: calc(100vh - 76px);
+  overflow: hidden;
+}
+
+/* SIDEBAR */
+.sidebar {
+  background: rgba(245, 247, 255, 0.97);
+  border-right: 2px solid rgba(var(--accent-rgb), 0.10);
+  color: var(--color-accent);
+  width: 260px;
+  flex: 0 0 260px;
+  padding: 14px;
+  overflow-y: auto;
+  box-shadow: 2px 0 8px rgba(var(--accent-rgb), 0.07);
+}
+.sidebar-title { font-size: 1.5rem; margin: 6px 0 14px; text-align: center; font-weight: 900; color: var(--color-accent); }
+.obra-list { list-style: none; padding: 0; margin: 0; }
+.obra-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-md);
+  position: relative;
+  cursor: pointer;
+  color: var(--color-text);
+  transition: background-color var(--transition-fast), transform var(--transition-fast);
+}
+.obra-list li:hover { background-color: var(--color-surface-2); transform: translateX(4px); }
+.obra-list li:active { transform: translateX(2px) scale(0.99); }
+.selected { background-color: var(--color-surface-2); }
+.active-indicator {
+  position: absolute;
+  left: 0; top: 8px; bottom: 8px;
+  width: 4px;
+  background-color: var(--color-accent);
+  border-radius: 0 3px 3px 0;
+}
+
+.panel-central { flex: 1; min-width: 0; padding: 14px; overflow-y: auto; }
+.sidebar-overlay { display: none; }
+
+/* CARDS */
+.card {
+  background: var(--color-surface);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-card);
+  padding: 20px;
+  margin-bottom: 18px;
+}
+.card-title {
+  font-size: 1.1rem;
+  font-weight: 800;
+  color: var(--color-accent);
+  margin: 0 0 16px;
+  padding-bottom: 10px;
+  border-bottom: 2px solid var(--color-accent-dim);
+}
+
+/* FORMULARIOS */
+.form-group { margin-bottom: 16px; }
+.form-group label { display: block; font-weight: 700; margin-bottom: 6px; color: var(--color-text); font-size: 0.9rem; }
+.form-group input,
+.form-group select,
+.form-group textarea {
+  width: 100%;
+  padding: 10px 12px;
+  border: 1.5px solid var(--color-surface-2);
+  border-radius: var(--radius-md);
+  background: #fff;
+  color: var(--color-text);
+  font-size: 0.95rem;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+}
+.form-group input:focus,
+.form-group select:focus,
+.form-group textarea:focus {
+  outline: none;
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-dim);
+}
+
+/* TABLAS */
+.table-wrapper { width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.table-wrapper table { min-width: 700px; width: 100%; border-collapse: collapse; }
+/* tabla-gastos: versión directa sin wrapper (auto-scroll incluido) */
+.tabla-gastos { width: 100%; border-collapse: collapse; overflow-x: auto; display: block; }
+.tabla-gastos thead th, .table-wrapper thead th {
+  position: sticky; top: 0; z-index: 2;
+  background: var(--color-surface-2);
+  color: var(--color-accent);
+  font-weight: 800;
+  padding: 10px 12px;
+  text-align: left;
+  font-size: 0.85rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.tabla-gastos tbody tr, .table-wrapper tbody tr { border-bottom: 1px solid var(--color-surface-2); transition: background var(--transition-fast); }
+.tabla-gastos tbody tr:hover, .table-wrapper tbody tr:hover { background: var(--color-surface-2); }
+.tabla-gastos td, .table-wrapper td { padding: 10px 12px; font-size: 0.9rem; }
+
+/* BADGES tipo de gasto */
+.badge {
+  display: inline-block;
+  padding: 3px 10px;
+  border-radius: 20px;
+  font-size: 0.78rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.badge-mano-obra  { background: rgba(59, 95, 204, 0.12); color: var(--color-blue); }
+.badge-materiales { background: rgba(21, 128, 61, 0.12); color: #15803d; }
+.badge-equipos    { background: rgba(180, 83, 9, 0.12);  color: #b45309; }
+/* Gastos generales de obra: administrativos, pero de una obra sola. */
+.badge-gastos_generales { background: rgba(90, 96, 128, 0.14); color: var(--color-text-muted); }
+.badge-efectivo   { background: rgba(21, 128, 61, 0.10); color: #15803d; }
+.badge-transferencia { background: rgba(var(--accent-rgb), 0.10); color: var(--color-accent); }
+.badge-echeq      { background: rgba(180, 83, 9, 0.10);  color: #b45309; }
+.badge-pendiente  { background: rgba(180, 83, 9, 0.12);  color: #b45309; }
+.badge-pagado     { background: rgba(21, 128, 61, 0.12); color: #15803d; }
+/* Badges de estado — Notas de Pedido */
+.badge-green  { background: rgba(21, 128, 61, 0.12);  color: #15803d; }
+.badge-yellow { background: rgba(180, 83, 9, 0.12);   color: #b45309; }
+.badge-red    { background: rgba(220, 38, 38, 0.12);  color: #dc2626; }
+.badge-gray   { background: rgba(107, 114, 128, 0.12); color: #4b5563; }
+
+/* BOTONES PEQUEÑOS — usados en tablas */
+.btn-sm { padding: 5px 8px; border: none; border-radius: 6px; cursor: pointer; font-size: 0.8rem; font-weight: 600; margin: 2px; }
+.btn-edit   { background: rgba(var(--accent-rgb),0.12); color: var(--color-accent); }
+.btn-delete { background: rgba(220,38,38,0.12); color: #dc2626; }
+
+/* MODAL GLOBAL */
+.modal-backdrop {
+  position: fixed; inset: 0;
+  background: rgba(var(--accent-rgb), 0.3);
+  backdrop-filter: blur(3px);
+  z-index: 200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+.modal-box {
+  background: var(--color-surface);
+  border-radius: 14px;
+  width: 100%;
+  max-width: 520px;
+  max-height: 88vh;
+  overflow-y: auto;
+  box-shadow: 0 8px 32px rgba(var(--accent-rgb), 0.22);
+}
+.modal-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 16px 20px;
+  border-bottom: 2px solid var(--color-surface-2);
+  font-weight: 700;
+  color: var(--color-accent);
+  font-size: 1rem;
+}
+.modal-close {
+  background: none;
+  border: none;
+  font-size: 1.2rem;
+  cursor: pointer;
+  color: var(--color-text-muted);
+}
+.modal-body { padding: 20px; }
+
+/* PANEL HOME */
+.panel-content-centered {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 60vh;
+  gap: 12px;
+  color: var(--color-text-muted);
+}
+
+/* TRANSICIONES */
+.view-fade-enter-active { transition: opacity 0.22s ease-out, transform 0.24s ease-out; }
+.view-fade-leave-active { transition: opacity 0.16s ease-in; }
+.view-fade-enter-from { opacity: 0; transform: translateY(7px); }
+.view-fade-leave-to { opacity: 0; }
+
+/* RESPONSIVE */
+@media (max-width: 1100px) {
+  .main-dashboard-title { font-size: 1.3rem; }
+  .logo { width: 200px; }
+}
+@media (max-width: 900px) {
+  .hamburger { display: inline-flex; }
+  .header { flex-wrap: wrap; align-items: center; }
+  .header-main-area { order: 2; width: 100%; }
+  .user-profile-widget { order: 3; width: 100%; align-items: center; }
+  .action-buttons-container { justify-content: center; }
+  .sidebar {
+    position: fixed; top: 76px; left: 0;
+    height: calc(100vh - 76px);
+    transform: translateX(-110%);
+    transition: transform .22s cubic-bezier(0.4, 0, 0.2, 1);
+    z-index: 90; width: 280px; flex: 0 0 280px;
+  }
+  .sidebar.open { transform: translateX(0); }
+  .sidebar-overlay {
+    display: block; position: fixed;
+    top: 76px; left: 0; right: 0; bottom: 0;
+    z-index: 85;
+    background: rgba(var(--accent-rgb), 0.30);
+    backdrop-filter: blur(2px);
+  }
+  .panel-central { padding: 12px; }
+}
+
+/* ── Menús del encabezado ───────────────────────────────────────────────
+   Antes eran 17 botones sueltos que ocupaban tres líneas y en los que no se
+   encontraba nada. Ahora se agrupan por lo que la persona intenta hacer. */
+.menus { display: flex; justify-content: center; gap: 10px; flex-wrap: wrap; align-items: center; }
+.menu { position: relative; }
+.menu .flecha { font-size: 0.7rem; margin-left: 4px; opacity: 0.85; }
+.btn-action.abierto { filter: brightness(0.88); }
+/* El menú que contiene la pantalla en la que estás parado */
+.btn-action.activo { outline: 2px solid rgba(255,255,255,0.9); outline-offset: -3px; }
+
+.desplegable {
+  position: absolute; top: calc(100% + 6px); left: 0; z-index: 300;
+  background: #fff; border: 1px solid var(--color-surface-2); border-radius: 12px; padding: 6px;
+  box-shadow: 0 10px 34px rgba(var(--accent-rgb),0.22);
+  min-width: 264px; max-width: 330px;
+  /* El alto exacto lo pone la pantalla al abrirlo (lo que queda visible
+     debajo del botón); esto es por si no llega a medirlo. Lo que no entra se
+     desplaza por dentro, sin mover la página. */
+  max-height: 70vh; overflow-y: auto; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.desplegable .item {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%;
+  background: none; border: none; border-radius: 8px;
+  padding: 9px 11px; cursor: pointer; text-align: left;
+  font-size: 0.88rem; color: var(--color-accent); font-weight: 600;
+}
+.desplegable .item:hover { background: #EEF0FB; }
+/* Los ítems que llevan a una pantalla son enlaces (para abrirlos en otra pestaña): que se vean igual. */
+.desplegable a.item { text-decoration: none; box-sizing: border-box; }
+.obra-list a.obra-nombre { color: inherit; text-decoration: none; }
+/* ── Pantalla dividida ─────────────────────────────────────────────────── */
+.btn-dividir {
+  display: inline-flex; align-items: center; gap: 6px; padding: 6px 10px;
+  border-radius: var(--radius-btn); border: 1px solid rgba(var(--accent-rgb), 0.2);
+  background: transparent; color: var(--color-text-muted); font-size: 12px; font-weight: 600; cursor: pointer; line-height: 1;
+}
+.btn-dividir:hover { background: rgba(var(--accent-rgb), 0.07); color: var(--color-accent); }
+.btn-dividir.activo { background: var(--color-accent); border-color: var(--color-accent); color: #fff; }
+/* Dividida, la ventana no crece: cada mitad tiene su propia barra de desplazamiento. */
+.dashboard.con-division { height: 100vh; min-height: 0; }
+.main-content.dividido { flex: 1; min-height: 0; height: auto; overflow: hidden; }
+.main-content.dividido .sidebar { display: none; }
+.main-content.dividido .sidebar.open { display: block; position: fixed; top: 76px; left: 0; height: calc(100vh - 76px); z-index: 90; }
+.dashboard.con-division .hamburger { display: inline-flex; }
+.dashboard.con-division .sidebar-overlay { display: block; position: fixed; inset: 76px 0 0 0; z-index: 85; background: rgba(var(--accent-rgb), 0.25); }
+.main-content.dividido .panel-central { overflow-y: auto; min-width: 0; }
+.divisor { flex: 0 0 8px; cursor: col-resize; background: rgba(var(--accent-rgb), 0.08); border-left: 1px solid rgba(var(--accent-rgb), 0.15); border-right: 1px solid rgba(var(--accent-rgb), 0.15); }
+.divisor:hover { background: rgba(var(--accent-rgb), 0.22); }
+.panel-derecho { flex: 1; min-width: 0; position: relative; background: var(--color-bg); }
+.panel-derecho iframe { width: 100%; height: 100%; border: 0; display: block; }
+.tapa-arrastre { position: absolute; inset: 0; cursor: col-resize; }
+/* La mitad derecha por dentro: sin encabezado ni obras, con su selector arriba. */
+.dashboard.embebido { height: 100vh; min-height: 0; }
+.dashboard.embebido .main-content { flex: 1; min-height: 0; overflow: hidden; }
+.barra-embebida { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--color-surface); border-bottom: 1px solid rgba(var(--accent-rgb), 0.15); color: var(--color-accent); font-weight: 700; font-size: 0.85rem; }
+.barra-embebida label { display: flex; align-items: center; gap: 8px; flex: 1; }
+.barra-embebida select { flex: 1; max-width: 520px; padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 6px; font-size: 0.88rem; }
+@media (max-width: 900px) {
+  /* En una pantalla angosta no entran dos: se ve una sola. */
+  .btn-dividir { display: none; }
+  .main-content.dividido .divisor, .main-content.dividido .panel-derecho { display: none; }
+  .main-content.dividido .panel-central { flex: 1 1 auto !important; }
+}
+.desplegable .item.actual { background: rgba(var(--accent-rgb),0.10); }
+.desplegable .item i { width: 16px; margin-top: 2px; color: var(--color-text-muted); flex: none; }
+.desplegable .item small {
+  display: block; font-weight: 400; font-size: 0.76rem;
+  color: var(--color-text-muted); line-height: 1.35; margin-top: 1px;
+}
+
+@media (max-width: 720px) {
+  /* En pantalla angosta el desplegable se saldría por la derecha. */
+  .desplegable { left: 50%; transform: translateX(-50%); min-width: 228px; }
+}
+
+/* ── Al imprimir cualquier informe ──────────────────────────────────────
+   Sale solo la pantalla: sin el menú de arriba ni la barra de obras, y sin
+   recortar el contenido al alto de la ventana. */
+@media print {
+  .dashboard > .header, .sidebar, .sidebar-overlay { display: none !important; }
+  /* Dividida, se imprime la mitad izquierda. */
+  .divisor, .panel-derecho, .barra-embebida { display: none !important; }
+  .main-content.dividido .panel-central { flex: 1 1 auto !important; }
+  .dashboard.con-division { height: auto !important; }
+  .main-content, .panel-central { overflow: visible !important; height: auto !important; max-height: none !important; }
+  /* El fondo lila de la pantalla no va al papel, tampoco el de las tarjetas:
+     en la hoja van en blanco, sin sombra (cada pantalla les pone su borde). */
+  body, .dashboard, .main-content, .panel-central { background: #fff !important; }
+  .card { background: #fff !important; box-shadow: none !important; }
+}
