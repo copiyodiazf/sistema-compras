@@ -4,19 +4,14 @@
       <div class="card-title" style="display:flex; justify-content:space-between; align-items:center;">
         <span>🚚 Proveedores</span>
         <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button v-if="authStore.canManageProveedores" class="btn-action" style="background:#6b7280;"
-                  @click="sincronizar" :disabled="sincronizando"
-                  title="Trae los proveedores que cargó la otra empresa del grupo">
-            <i :class="['fas', sincronizando ? 'fa-spinner fa-spin' : 'fa-rotate']"></i> Traer de la otra empresa
-          </button>
           <button v-if="authStore.canManageProveedores" class="btn-action btn-proveedores" @click="abrirModal(null)">
             <i class="fas fa-plus"></i> Nuevo Proveedor
           </button>
         </div>
       </div>
       <p class="ayuda-prov">
-        Es el mismo listado en MDF y en Falube: los proveedores con CUIT se comparten entre las dos.
-        También se suma solo cualquier proveedor nuevo que se cargue en un gasto con su CUIT.
+        Los proveedores de Compras: con su rubro y su teléfono de WhatsApp, a cada uno le llega
+        la solicitud de cotización de los materiales de su rubro cuando se aprueba una nota.
       </p>
       <input v-if="proveedores.length" type="text" v-model="buscar" class="buscar-prov"
              placeholder="Buscar por nombre o CUIT…" />
@@ -136,7 +131,6 @@ export default {
       editingId: null,
       form: { nombre: "", cuit: "", telefono: "", email: "", rubros: [] },
       buscar: "",
-      sincronizando: false,
     };
   },
   computed: {
@@ -150,20 +144,6 @@ export default {
   },
   methods: {
     formatoCuit,
-    async sincronizar() {
-      this.sincronizando = true;
-      try {
-        const { data } = await api.post("/proveedores/sincronizar");
-        const n = (data.nuevos || 0) + (data.actualizados || 0);
-        this.toast.success(n
-          ? `De la otra empresa: ${data.nuevos || 0} nuevo(s), ${data.actualizados || 0} actualizado(s).`
-          : "Ya estaba todo al día con la otra empresa.");
-        olvidarProveedores();
-        await this.cargarDatos();
-      } catch (err) {
-        this.toast.error(err.response?.data?.message || "No se pudo traer los proveedores de la otra empresa.");
-      } finally { this.sincronizando = false; }
-    },
     getRubros(p) {
       return (p.proveedorRubros || []).map((pr) => pr.rubro?.nombre).filter(Boolean);
     },

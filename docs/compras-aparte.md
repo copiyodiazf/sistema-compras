@@ -22,19 +22,13 @@ cruza: un socio que quiera mirar Compras necesita una cuenta de Compras.
 | Código | `copidiaz17/sistema-costos` (`costos-backend/`, `costos-frontend/`) | `copiyodiazf/sistema-compras` (`compras-backend/`, `compras-frontend/`) |
 | Usuarios | administrador, operador, consulta | administrador, jefe de obra, control de gestión, compras |
 | Qué se hace | gastos, cheques, ingresos, flujo, contabilidad… | notas de pedido, aprobación, cotizaciones (también por WhatsApp, leídas con IA), cuadros comparativos, proveedores con rubros, rubros de materiales, glosario |
-| Obras | las suyas, como siempre | **las suyas**: las dan de alta el administrador y el jefe de obra (botón Obras), sin depender de Costos |
-| Proveedores con CUIT | se comparten con Compras y con la otra empresa | se comparten con Costos |
+| Obras | las suyas, como siempre | **las suyas**: las dan de alta el administrador y el jefe de obra (botón Obras) |
+| Proveedores | los suyos | **los suyos** (al separarlos se copiaron una vez los de Costos) |
 
-**Cada sistema maneja sus propias obras** (pedido de José, 29/11/2026: "que
-compras cree sus propias obras independientemente de costos"): que una obra de
-Compras y una de Costos se llamen igual no las une. En Compras una obra cerrada
-deja de ofrecerse para notas nuevas; una con notas no se borra (se cierra).
-
-Lo único que se pasan los dos sistemas, servidor a servidor y con una clave que
-tienen los dos (`CLAVE_ENTRE_SISTEMAS`), son los **proveedores con CUIT**:
-Compras pide los de Costos al arrancar y cada diez minutos; Costos pide los de
-Compras cuando alguien mira el listado o toca «Sincronizar». Un proveedor sin
-CUIT no se comparte.
+**Son sistemas totalmente distintos** (José, 30/11/2026): cada uno con sus
+propias obras y sus propios proveedores, y no se pasan datos entre ellos (ni
+entre MDF y Falube). Al separarlos se copiaron una sola vez los proveedores que
+había en cada Costos; de ahí en adelante, cada uno con su listado.
 
 ## Cómo se prende
 
@@ -46,8 +40,6 @@ desplegar antes):
 |---|---|
 | `COMPRAS_SEPARADO=true` | los de compras ya no entran a Costos (se les dice a dónde ir y si tenían la sesión abierta se les corta); se apagan acá las rutas de compras y el webhook de cotizaciones; en Usuarios no se crean ni se pasan roles de compras; en Proveedores no se ven los rubros de materiales |
 | `COMPRAS_URL` | la página de Compras, para decírselo al que entra |
-| `COMPRAS_API` | la API de Compras, para traer sus proveedores con CUIT |
-| `CLAVE_ENTRE_SISTEMAS` | la clave compartida (la misma en Costos y en Compras) |
 
 **Para volver atrás**: sacar `COMPRAS_SEPARADO` de Costos. Todo vuelve a ser
 como antes, con los datos de compras que Costos tenía (lo que se haya cargado
@@ -65,7 +57,7 @@ en Compras mientras tanto queda solo en Compras).
    `render.yaml` (desde la raíz del repo, build que compila la página y el
    servidor, salud en `/api/salud`). Variables:
    - `DB_*` del MySQL de Costos con `DB_NAME=compras_mdf`;
-   - `JWT_SECRET` y `CLAVE_ENTRE_SISTEMAS` nuevas (la clave va también en Costos, paso 6);
+   - `JWT_SECRET` nueva (propia de Compras);
    - `SMTP_*` y `ANTHROPIC_API_KEY`, los de `costos-mdf-backend` (y los de
      WhatsApp y correos de aviso si algún día se cargan allá);
    - las de la marca (`EMPRESA_*` y `VITE_EMPRESA_*`).
@@ -93,10 +85,8 @@ en Compras mientras tanto queda solo en Compras).
    node scripts/crear-admin.mjs "Nombre y apellido" email@...
    ```
    Muestra una contraseña provisoria una sola vez; al entrar la pide cambiar.
-6. **Prender la separación en `costos-mdf-backend`**: `CLAVE_ENTRE_SISTEMAS`
-   (la del paso 3), `COMPRAS_API=https://compras-mdf.onrender.com/api`,
-   `COMPRAS_URL=https://compras-mdf.onrender.com` y
-   `COMPRAS_SEPARADO=true`. Render lo reinicia solo.
+6. **Prender la separación en `costos-mdf-backend`**: `COMPRAS_URL=https://compras-mdf.onrender.com`
+   y `COMPRAS_SEPARADO=true`. Render lo reinicia solo.
 7. **UltraMsg**: si algún día se configura el WhatsApp de cotizaciones, el
    webhook va a `https://compras-mdf.onrender.com/api/whatsapp/webhook`. Al
    30/11/2026 Costos MDF en producción no tenía UltraMsg configurado: no hay

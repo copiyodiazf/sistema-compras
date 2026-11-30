@@ -7,9 +7,9 @@
 // en Costos; jefe de obra, control de gestión y compras, acá. Cada sistema con
 // su base, su servidor, su página y sus usuarios, y nadie cruza.
 //
-// Cada sistema tiene sus propias obras: las de Compras se crean acá
-// (routes/obras.js). Con Costos solo se comparten los proveedores con CUIT
-// (utils/sistemaCostos.js). Compras no ve plata.
+// Totalmente aparte de Costos (pedido de José, 30/11/2026): sus propias obras
+// (routes/obras.js) y sus propios proveedores; no se pasan datos entre los dos
+// sistemas. Compras no ve plata.
 import express from "express";
 import cors from "cors";
 import helmet from "helmet";
@@ -56,7 +56,6 @@ import notasPedidoRoutes from "./routes/notasPedido.js";
 import cotizacionesRoutes from "./routes/cotizaciones.js";
 import whatsappRoutes from "./routes/whatsapp.js";
 import { cargarBajas } from "./utils/usuariosDeBaja.js";
-import { sincronizarCadaTanto } from "./utils/sistemaCostos.js";
 
 const app = express();
 const PORT = process.env.PORT || 3002;
@@ -186,8 +185,6 @@ console.log(`🔍 ${empresa.sistema}`);
 console.log("   NODE_ENV:", process.env.NODE_ENV || "(no definido)");
 console.log("   DB_HOST:", process.env.DB_HOST || "(no definido)", "· DB_NAME:", process.env.DB_NAME || "(no definido)");
 console.log("   JWT_SECRET:", process.env.JWT_SECRET ? "✅ definido" : "❌ NO definido");
-console.log("   COSTOS_API:", process.env.COSTOS_API || "(no definido: sin los proveedores de Costos)");
-console.log("   CLAVE_ENTRE_SISTEMAS:", process.env.CLAVE_ENTRE_SISTEMAS ? "✅ definida" : "❌ NO definida");
 console.log("   ULTRAMSG:", process.env.ULTRAMSG_INSTANCE && process.env.ULTRAMSG_TOKEN ? "✅ configurado" : "(no configurado)");
 console.log("   ULTRAMSG_WEBHOOK_TOKEN:", process.env.ULTRAMSG_WEBHOOK_TOKEN ? "✅ definido" : "❌ NO definido (el webhook queda cerrado)");
 console.log("   SMTP_HOST:", process.env.SMTP_HOST || "(no definido)");
@@ -225,9 +222,6 @@ sequelize
     await cargarBajas();
     app.listen(PORT, () => {
       console.log(`✅ Servidor corriendo en puerto ${PORT}`);
-      // Los proveedores de Costos: al arrancar y cada diez minutos. En las
-      // pruebas no, salvo que la prueba apunte COSTOS_API a un Costos de mentira.
-      if (process.env.NODE_ENV !== "test" || process.env.COSTOS_API) sincronizarCadaTanto();
     });
   })
   .catch((err) => {

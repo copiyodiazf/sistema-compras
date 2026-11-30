@@ -6,9 +6,6 @@ import { authMiddleware } from "./auth.js";
 import { hasRole } from "../middlewares/authorization.js";
 import { esCuit, normalizarCuit } from "../utils/validacion.js";
 import { proveedorConCuit } from "../utils/listadoProveedores.js";
-import {
-  costosConfigurado, esCostos, proveedoresParaCompartir, sincronizarProveedores,
-} from "../utils/sistemaCostos.js";
 
 const router = express.Router();
 
@@ -26,25 +23,11 @@ async function cuitDelPedido(valor, salvoId = null) {
   return { cuit };
 }
 
-// GET /api/proveedores/compartidos — lo que se le pasa al Sistema de Costos.
-// No lleva sesión de usuario: lo pide el servidor de Costos, con la clave compartida.
-router.get("/compartidos", async (req, res) => {
-  if (!process.env.CLAVE_ENTRE_SISTEMAS) return res.status(404).json({ message: "No configurado" });
-  if (!esCostos(req)) return res.status(401).json({ message: "Clave inválida" });
-  try {
-    res.json(await proveedoresParaCompartir());
-  } catch (err) {
-    console.error("Compartiendo proveedores:", err);
-    res.status(500).json({ message: "Error al compartir los proveedores" });
-  }
-});
-
-// POST /api/proveedores/sincronizar — traer ya los del Sistema de Costos.
-router.post("/sincronizar", authMiddleware, hasRole(["admin", "compras"]), async (req, res) => {
-  const r = await sincronizarProveedores({ forzar: true });
-  if (r.error) return res.status(costosConfigurado() ? 502 : 400).json({ message: r.error });
-  res.json(r);
-});
+// Los proveedores de Compras son de Compras: no se comparten con el Sistema de
+// Costos ni con la otra empresa (pedido de José, 30/11/2026: "son sistemas
+// totalmente distintos"). Al pasar a sistema aparte se copiaron una sola vez los
+// que había en Costos (scripts/traer-de-costos.mjs); de ahí en adelante, cada uno
+// con su listado.
 
 // GET /api/proveedores
 router.get(
@@ -53,8 +36,6 @@ router.get(
   hasRole(["admin", "compras", "control_gestion"]),
   async (req, res) => {
     try {
-      // Los nuevos de Costos llegan de fondo: el que mira no espera, y la próxima vez ya están.
-      if (costosConfigurado()) sincronizarProveedores().catch(() => {});
       const proveedores = await Proveedor.findAll({
         include: [
           {

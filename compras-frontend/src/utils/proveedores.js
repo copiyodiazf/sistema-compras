@@ -1,7 +1,5 @@
 // Ayudas para el listado de proveedores: CUIT con formato y con dígito verificador.
-//
-// Los proveedores con CUIT se comparten con el Sistema de Costos de la misma
-// empresa (compras-backend/utils/sistemaCostos.js).
+// El listado es de Compras: no se comparte con Costos.
 
 // Ya no hay una lista guardada en esta pantalla: se deja para que ProveedoresView
 // la llame igual que en Costos.

@@ -1,6 +1,5 @@
 // El circuito entero del Sistema de Compras, contra su propio servidor y una
-// base de prueba recién creada (pruebas/correr.mjs), con un Costos de mentira
-// que comparte proveedores.
+// base de prueba recién creada (pruebas/correr.mjs).
 //
 // Lo que más importa:
 //   - cada rol hace lo suyo y nada más (y los roles de Costos no existen acá);
@@ -8,14 +7,12 @@
 //     obra; una cerrada no recibe pedidos; una con notas no se borra;
 //   - la nota recorre borrador → control de gestión → aprobada → cotizada →
 //     adjudicada;
-//   - lo que se comparte con Costos va solo con la clave entre sistemas.
+//   - con Costos no se comparte nada: ni obras ni proveedores.
 import bcrypt from "bcryptjs";
 import { sequelize } from "../database.js";
 import Usuario from "../models/Usuario.js";
 
 const API = process.env.API_BASE;
-const COSTOS = process.env.COSTOS_FALSO;
-const CLAVE = process.env.CLAVE_ENTRE_SISTEMAS;
 const WEBHOOK = process.env.ULTRAMSG_WEBHOOK_TOKEN;
 
 let ok = 0, fail = 0;
@@ -28,7 +25,6 @@ const pedir = async (m, ruta, body, tk, cabeceras = {}) => {
   let d = null; try { d = await r.json(); } catch {}
   return { status: r.status, data: d };
 };
-const costos = (datos) => fetch(`${COSTOS}/control`, { method: "POST", body: JSON.stringify(datos) });
 
 // ── Usuarios de prueba (en la base de prueba, que se borra al final) ────────
 await sequelize.sync();
@@ -86,10 +82,9 @@ check("el jefe de obra no borra", (await pedir("DELETE", `/obras/${errata.data?.
 check("el administrador borra una sin notas", (await pedir("DELETE", `/obras/${errata.data?.id}`, null, T.admin)).status === 200);
 
 console.log("\n── Proveedores");
-const ahora = new Date().toISOString();
-await costos({ proveedores: [{ nombre: "Corralón Prueba", cuit: "20123456786", telefono: "5493850000001", email: null, activo: true, updatedAt: ahora }] });
-const sp = await pedir("POST", "/proveedores/sincronizar", null, T.compras);
-check("compras trae los de Costos", sp.status === 200 && sp.data?.nuevos === 1, JSON.stringify(sp));
+const alta = await pedir("POST", "/proveedores", { nombre: "Corralón Prueba", cuit: "20-12345678-6", telefono: "5493850000001" }, T.compras);
+check("compras da de alta un proveedor con CUIT (se guarda sin guiones)", alta.status === 201 && alta.data?.cuit === "20123456786", JSON.stringify(alta.data));
+check("control de gestión no da de alta proveedores", (await pedir("POST", "/proveedores", { nombre: "Otro" }, T.gestion)).status === 403);
 const lista = await pedir("GET", "/proveedores", null, T.gestion);
 const corralon = (lista.data || []).find((p) => p.cuit === "20123456786");
 check("control de gestión los ve", lista.status === 200 && !!corralon);
@@ -100,10 +95,10 @@ const malCuit = await pedir("POST", "/proveedores", { nombre: "CUIT malo", cuit:
 check("con el CUIT mal, no", malCuit.status === 400);
 const rep = await pedir("POST", "/proveedores", { nombre: "Repetido", cuit: "20-12345678-6" }, T.compras);
 check("con un CUIT que ya está, no", rep.status === 409);
-const sinClave = await pedir("GET", "/proveedores/compartidos");
-check("lo compartido no sale sin la clave entre sistemas", sinClave.status === 401);
-const conClave = await pedir("GET", "/proveedores/compartidos", null, null, { "x-clave-sistemas": CLAVE });
-check("con la clave sale, y solo los de CUIT", conClave.status === 200 && conClave.data?.length === 1 && conClave.data[0].cuit === "20123456786", JSON.stringify(conClave.data));
+// Con Costos no se comparten (sistemas totalmente distintos): no existe ni el
+// listado para pasarle ni el botón para traerle.
+check("no hay listado para compartir con Costos", (await pedir("GET", "/proveedores/compartidos", null, T.compras)).status === 404);
+check("ni nada que traer de Costos", (await pedir("POST", "/proveedores/sincronizar", null, T.compras)).status === 404);
 
 console.log("\n── Rubros y glosario");
 const rubro = await pedir("POST", "/rubros", { nombre: "Áridos de prueba" }, T.admin);

@@ -6,12 +6,9 @@
 // Cada corrida arma su propio mundo y lo desarma al terminar:
 //   - una base NUEVA, <DB_NAME>_prueba, que se borra al final (la de trabajo no
 //     se toca);
-//   - un Sistema de Costos de mentira, que comparte proveedores con la clave
-//     entre sistemas (las suites le cambian lo que contesta por /control);
 //   - el servidor de Compras en un puerto libre, apuntando a los dos.
 // Solo con la base local: contra otra, no corre.
 import { spawn } from "child_process";
-import http from "http";
 import net from "net";
 import path from "path";
 import crypto from "crypto";
@@ -24,7 +21,6 @@ const BACKEND = path.join(AQUI, "..");
 dotenv.config({ path: path.join(BACKEND, ".env"), quiet: true });
 
 const SUITES = [
-  { archivo: "sincronizacion.mjs", nombre: "Qué se trae de Costos: los proveedores con CUIT (la regla)", servidor: false },
   { archivo: "circuito.mjs",       nombre: "El circuito: usuarios, obras propias, nota, aprobación, cotización y cuadro", servidor: true },
   { archivo: "mudanza.mjs",        nombre: "La mudanza: traer de la base de Costos lo que es de compras", servidor: false },
 ];
@@ -54,32 +50,13 @@ const admin = await mysql.createConnection(raiz);
 await admin.query(`DROP DATABASE IF EXISTS \`${BASE_PRUEBA}\``);
 await admin.query(`CREATE DATABASE \`${BASE_PRUEBA}\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci`);
 
-// ── El Costos de mentira ─────────────────────────────────────────────────
-const CLAVE = "prueba-" + crypto.randomBytes(12).toString("hex");
 const WEBHOOK = "wh-" + crypto.randomBytes(8).toString("hex");
-const falso = { proveedores: [], pedidos: [] };
-const servidorCostos = http.createServer((req, res) => {
-  const contestar = (st, d) => { res.writeHead(st, { "Content-Type": "application/json" }); res.end(JSON.stringify(d)); };
-  if (req.url === "/control" && req.method === "POST") {
-    let cuerpo = "";
-    req.on("data", (c) => (cuerpo += c));
-    req.on("end", () => { Object.assign(falso, JSON.parse(cuerpo || "{}")); contestar(200, { ok: true }); });
-    return;
-  }
-  if (req.url === "/control") return contestar(200, falso);
-  falso.pedidos.push(req.url);
-  if (req.headers["x-clave-sistemas"] !== CLAVE) return contestar(401, { message: "Clave inválida" });
-  if (req.url === "/api/proveedores/compartidos") return contestar(200, falso.proveedores);
-  contestar(404, { message: "No existe" });
-});
-const puertoCostos = await puertoLibre();
-await new Promise((r) => servidorCostos.listen(puertoCostos, "127.0.0.1", r));
 
 // ── El servidor de Compras ───────────────────────────────────────────────
 const puerto = await puertoLibre();
 const ENV = {
   ...process.env, DB_NAME: BASE_PRUEBA, PORT: String(puerto), NODE_ENV: "test",
-  COSTOS_API: `http://127.0.0.1:${puertoCostos}/api`, CLAVE_ENTRE_SISTEMAS: CLAVE, ULTRAMSG_WEBHOOK_TOKEN: WEBHOOK,
+  ULTRAMSG_WEBHOOK_TOKEN: WEBHOOK,
   // Nada sale de verdad: ni WhatsApp ni correo.
   ULTRAMSG_INSTANCE: "", ULTRAMSG_TOKEN: "", SMTP_HOST: "", SMTP_USER: "", SMTP_PASS: "",
   WHATSAPP_CONTROL_GESTION: "", WHATSAPP_COMPRAS: "", EMAIL_CONTROL_GESTION: "", EMAIL_COMPRAS: "",
@@ -103,7 +80,7 @@ function correrSuite(suite) {
   return new Promise((resolve) => {
     const hijo = spawn(process.execPath, [path.join(AQUI, suite.archivo)], {
       cwd: BACKEND,
-      env: { ...ENV, API_BASE: `http://localhost:${puerto}/api`, COSTOS_FALSO: `http://127.0.0.1:${puertoCostos}` },
+      env: { ...ENV, API_BASE: `http://localhost:${puerto}/api` },
       stdio: ["ignore", "pipe", "pipe"],
     });
     let salida = "";
@@ -133,7 +110,6 @@ try {
   problemas++;
 } finally {
   servidor?.kill();
-  servidorCostos.close();
   await admin.query(`DROP DATABASE IF EXISTS \`${BASE_PRUEBA}\``);
   for (const extra of [`${BASE_PRUEBA}_mudanza`, `${BASE_PRUEBA}_costos`]) await admin.query(`DROP DATABASE IF EXISTS \`${extra}\``);
   await admin.end();

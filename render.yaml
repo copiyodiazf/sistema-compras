@@ -3,7 +3,7 @@
 # Un servicio por empresa (compras-mdf, compras-falube): el servidor sirve
 # también la página. Cada uno con su propia base (compras_mdf, compras_falube,
 # en el mismo MySQL de Aiven que el Sistema de Costos de esa empresa), su
-# propio JWT_SECRET y la CLAVE_ENTRE_SISTEMAS que comparte con su Costos.
+# propio JWT_SECRET. No comparte datos con Costos: son sistemas totalmente distintos.
 #
 # Las marcadas `sync: false` se cargan a mano en el panel del servicio: son
 # contraseñas o valores distintos por empresa. El paso a paso, en
@@ -15,8 +15,8 @@ services:
   #
   #  Aparte del Sistema de Costos desde el 29/11/2026: su propia base, su
   #  propia página, sus propios usuarios (jefe de obra, control de gestión y
-  #  compras) y sus propias obras. Con Costos solo comparte los proveedores con
-  #  CUIT, servidor a servidor, con CLAVE_ENTRE_SISTEMAS. Ver docs/compras-aparte.md.
+  #  compras), sus propias obras y sus propios proveedores: no comparte datos
+  #  con Costos. Ver docs/compras-aparte.md.
   #
   #  UN solo servicio: el servidor sirve también la página (compras-frontend se
   #  compila en el build). Va en la cuenta de Render de las galas (la de Costos
@@ -76,11 +76,6 @@ services:
       - key: JWT_SECRET
         sync: false
 
-      # Con Costos se comparten los proveedores con CUIT (las obras son de cada sistema).
-      - key: COSTOS_API
-        value: https://costos-mdf-backend.onrender.com/api
-      - key: CLAVE_ENTRE_SISTEMAS
-        sync: false
 
       # Correo, WhatsApp e IA: los mismos que tenga costos-mdf-backend.
       - key: SMTP_HOST
@@ -99,8 +94,8 @@ services:
   #
   #  Aparte del Sistema de Costos desde el 29/11/2026: su propia base, su
   #  propia página, sus propios usuarios (jefe de obra, control de gestión y
-  #  compras) y sus propias obras. Con Costos solo comparte los proveedores con
-  #  CUIT, servidor a servidor, con CLAVE_ENTRE_SISTEMAS. Ver docs/compras-aparte.md.
+  #  compras), sus propias obras y sus propios proveedores: no comparte datos
+  #  con Costos. Ver docs/compras-aparte.md.
   #
   #  UN solo servicio: el servidor sirve también la página (compras-frontend se
   #  compila en el build). Va en la cuenta de Render de las galas (la de Costos
@@ -172,11 +167,6 @@ services:
       - key: JWT_SECRET
         sync: false
 
-      # Con Costos se comparten los proveedores con CUIT (las obras son de cada sistema).
-      - key: COSTOS_API
-        value: https://costos-falube-backend.onrender.com/api
-      - key: CLAVE_ENTRE_SISTEMAS
-        sync: false
 
       # Correo, WhatsApp e IA: los mismos que tenga costos-falube-backend.
       - key: SMTP_HOST

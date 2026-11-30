@@ -34,20 +34,22 @@ quiera mirar Compras necesita una cuenta de Compras.
 `control_gestion` (aprueba o rechaza), `compras` (proveedores, cotizaciones,
 cuadros). Los de Costos (operador, consulta) no existen acá.
 
-## Lo que se comparte con Costos
+## Con Costos no se comparte nada
 
-**Solo los proveedores con CUIT**, en los dos sentidos, servidor a servidor con
-`CLAVE_ENTRE_SISTEMAS` (la misma en los dos): `utils/sistemaCostos.js`. Las
-obras son de cada sistema: las de Compras se crean en Compras
-(`routes/obras.js`). Compras no ve plata.
+Son sistemas **totalmente distintos** (José, 30/11/2026): Compras tiene sus
+propias obras (`routes/obras.js`) y sus propios proveedores; no se pasan datos
+entre los dos, ni entre MDF y Falube. Al separarlos se copiaron una sola vez los
+proveedores que había en cada Costos (`scripts/traer-de-costos.mjs`). Compras no
+ve plata.
 
 En Costos, el lado de la separación es `costos-backend/utils/sistemaCompras.js`
-(`COMPRAS_SEPARADO=true` deja afuera a los de compras y apaga allá el circuito).
+(`COMPRAS_SEPARADO=true` deja afuera a los de compras, les dice a dónde ir con
+`COMPRAS_URL` y apaga allá el circuito).
 
 ## Comandos
 
 ```bash
-cd compras-backend && npm test        # base de prueba nueva + un Costos de mentira (76 pruebas)
+cd compras-backend && npm test        # base de prueba nueva (74 pruebas)
 cd compras-backend && node server.js  # local en el 3002 (base comprasmdf)
 cd compras-frontend && npm run dev    # la página en el 5175
 cd compras-frontend && npm run build  # verificar que compila
