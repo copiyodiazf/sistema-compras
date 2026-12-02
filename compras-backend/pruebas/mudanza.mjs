@@ -36,6 +36,9 @@ for (const b of [COSTOS_DB, DESTINO]) {
 // Lo que Costos tiene de más en obras: el borrado "suave" y la plata.
 const c = await mysql.createConnection({ ...raiz, database: COSTOS_DB });
 await c.query("ALTER TABLE obras ADD COLUMN deletedAt DATETIME NULL, ADD COLUMN monto_total DECIMAL(15,2) NOT NULL DEFAULT 0");
+// Y los estados de la nota del circuito con Control de Gestión (los de Compras
+// cambiaron el 02/12/2026).
+await c.query("ALTER TABLE notas_pedido MODIFY estado ENUM('borrador','pendiente_gestion','aprobada','rechazada') NOT NULL DEFAULT 'borrador'");
 // Sin las claves foráneas para armar los datos: los huérfanos (renglones de una
 // nota que ya no está) existen en Costos justamente porque allá no las había.
 await c.query("SET FOREIGN_KEY_CHECKS = 0");
@@ -101,6 +104,9 @@ check("notas, renglones, cotizaciones y precios, sin los huérfanos",
   (await cuantos("notas_pedido")) === 2 && (await cuantos("notas_pedido_items")) === 2 && (await cuantos("cotizaciones")) === 1 && (await cuantos("cotizacion_items")) === 1);
 check("cada cotización sigue con su proveedor y su nota", (await d.query("SELECT COUNT(*) n FROM cotizaciones c JOIN proveedores p ON p.id = c.proveedor_id JOIN notas_pedido n ON n.id = c.nota_pedido_id"))[0][0].n == 1);
 check("rubros, glosario y los rubros de cada proveedor", (await cuantos("rubros")) === 1 && (await cuantos("items_glosario")) === 1 && (await cuantos("proveedores_rubros")) === 1);
+const [estados] = await d.query("SELECT id, estado FROM notas_pedido ORDER BY id");
+check("la nota aprobada en Costos llega en cotización (el circuito nuevo no tiene Control de Gestión)",
+  estados.find((x) => x.id === 20)?.estado === "en_cotizacion" && estados.find((x) => x.id === 21)?.estado === "borrador", JSON.stringify(estados));
 
 console.log("\n── Repetirla");
 const otra = traer("--aplicar");

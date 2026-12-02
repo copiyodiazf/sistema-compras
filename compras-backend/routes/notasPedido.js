@@ -1,50 +1,45 @@
+// Las notas de pedido. Circuito nuevo (José, 02/12/2026), sin Control de Gestión:
+//
+//   el jefe de obra arma la nota (borrador) y la manda a Compras (enviada). Al
+//   mandarla, el sistema la divide en subnotas por rubro y le propone hasta 3
+//   proveedores a cada una (utils/subnotas.js). Compras la revisa: mueve
+//   renglones, crea o renombra subnotas, agrega o saca proveedores, y la
+//   autoriza (en_cotizacion: salen los pedidos, utils/pedidoCotizacion.js) o se
+//   la devuelve al jefe con un motivo (rechazada: el jefe la corrige y la
+//   vuelve a mandar). Cuando todas las subnotas están adjudicadas, cerrada.
+//
+// Autorizan Compras y el administrador. El rol control_gestion puede seguir
+// existiendo y mirar, pero ya no interviene.
 import express from "express";
 import multer from "multer";
 import { Op } from "sequelize";
 import NotaPedido from "../models/NotaPedido.js";
 import NotaPedidoItem from "../models/NotaPedidoItem.js";
+import Subnota from "../models/Subnota.js";
 import Obra from "../models/Obra.js";
 import Usuario from "../models/Usuario.js";
 import Rubro from "../models/Rubro.js";
 import ItemGlosario from "../models/ItemGlosario.js";
 import Cotizacion from "../models/Cotizacion.js";
+import CotizacionItem from "../models/CotizacionItem.js";
+import Proveedor from "../models/Proveedor.js";
 import { sequelize } from "../database.js";
 import { authMiddleware } from "./auth.js";
 import { hasRole } from "../middlewares/authorization.js";
-import { sendMail, notifyControlGestion, notifyCompras } from "../utils/mailer.js";
-import { sendWhatsApp } from "./whatsapp.js";
+import { correoNotaEnviada } from "../utils/mailer.js";
+import { avisarACompras } from "../utils/avisos.js";
 import { parsearNotaArchivo, sugerirRubroLocal } from "../utils/parsearNotaExcel.js";
-import { rubrosConProveedores, prepararCotizaciones, mandarPedidos, textoDelPedido } from "../utils/pedidoCotizacion.js";
+import { dividirEnSubnotas, borrarSubnotas, renumerar, proximoNumero, codigoSubnota } from "../utils/subnotas.js";
+import { subnotasParaPantalla, datosDeNota } from "../utils/cuadros.js";
+import { cargarCotizacion, mandarPedido, mandarPedidos, agrupar, textoDeEnvios } from "../utils/pedidoCotizacion.js";
+import { ErrorDePedido, responderError } from "../utils/errores.js";
 import { hoyArgentina } from "../utils/fechas.js";
 
 const upload = multer({ defParamCharset: "utf8", storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
 const router = express.Router();
 
-function fmtFecha(f) {
-  if (!f) return "";
-  const d = new Date(f + "T00:00:00");
-  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}/${d.getFullYear()}`;
-}
-
-function buildMsgControlGestion(nota) {
-  return (
-    `📋 *Nueva Nota de Pedido para revisar*\n` +
-    `N° ${nota.numero} — ${nota.obra?.nombre || ""}\n` +
-    `Fecha: ${fmtFecha(nota.fecha)}\n` +
-    `Ítems: ${nota.items?.length || 0}\n` +
-    `Ingresá al sistema para aprobar o rechazar.`
-  );
-}
-
-function buildMsgCompras(nota) {
-  return (
-    `✅ *Nota de Pedido Aprobada*\n` +
-    `N° ${nota.numero} — ${nota.obra?.nombre || ""}\n` +
-    `Fecha: ${fmtFecha(nota.fecha)}\n` +
-    `Ingresá al sistema para gestionar cotizaciones.`
-  );
-}
+const AUTORIZAN = ["admin", "compras"];
 
 // ─────────────────────────────────────────────────────────────────────────────
 // El próximo número de nota: NP-AAAA-NNNN, con el año de Argentina (en Render el
@@ -62,21 +57,50 @@ async function generarProximoNumero(transaction) {
 
 const esRepetido = (err) => err?.name === "SequelizeUniqueConstraintError";
 
-// La nota con lo que necesitan la aprobación y el pedido de cotización.
-const conRenglones = [
+// La nota con su obra, sus renglones (con el rubro) y quién la hizo.
+const completa = [
   { model: Obra, as: "obra", attributes: ["id", "nombre"] },
+  { model: Usuario, as: "creadoPor", attributes: ["id", "nombre", "email"] },
   { model: NotaPedidoItem, as: "items", include: [{ model: Rubro, as: "rubro" }] },
 ];
-
-// GET /api/notas-pedido/proximo-numero — el que tendría si se guardara ahora.
-// Es solo para mostrar: el número de verdad se asigna al guardar (si otro guardó
-// antes, le toca el siguiente).
 
 // Solo lo que es del renglón, y la nota es la de la URL: con "...item" al
 // final, un nota_pedido_id en el cuerpo pisaba el correcto y un jefe de obra
 // podía meter renglones en la nota de otro (auditoría del 19/11/2026).
 const CAMPOS_ITEM = ["rubro_id", "descripcion", "cantidad", "unidad", "observaciones"];
 const camposDeItem = (item) => Object.fromEntries(CAMPOS_ITEM.filter((k) => item[k] !== undefined).map((k) => [k, item[k]]));
+
+/** La nota, o un 404; el jefe de obra solo ve las suyas. */
+async function notaPara(req, { include = completa, transaction } = {}) {
+  const nota = await NotaPedido.findByPk(req.params.id, { include, transaction });
+  if (!nota) throw new ErrorDePedido(404, "Nota de pedido no encontrada");
+  if (req.user.rol === "jefe_obra" && nota.creado_por_id !== req.user.id) throw new ErrorDePedido(403, "Esa nota es de otro jefe de obra.");
+  return nota;
+}
+
+/** La subnota de la URL, que tiene que ser de la nota. */
+async function subnotaDe(nota, subId, { transaction } = {}) {
+  const sub = await Subnota.findOne({ where: { id: subId, nota_pedido_id: nota.id }, transaction });
+  if (!sub) throw new ErrorDePedido(404, "Esa subnota no es de esta nota.");
+  return sub;
+}
+
+const enPreparacion = (nota) => {
+  if (nota.estado !== "enviada") {
+    throw new ErrorDePedido(400, "Las subnotas se arman mientras la nota está enviada a Compras, antes de autorizarla.");
+  }
+};
+
+/**
+ * Una nota que llegó a "enviada" sin subnotas (la mudanza desde Costos pasa
+ * así las que estaban pendientes de Control de Gestión) se divide ahora.
+ */
+async function asegurarSubnotas(nota) {
+  if (nota.estado !== "enviada") return;
+  const sueltos = await NotaPedidoItem.count({ where: { nota_pedido_id: nota.id, subnota_id: null } });
+  if (!sueltos || (await Subnota.count({ where: { nota_pedido_id: nota.id } }))) return;
+  await sequelize.transaction((t) => dividirEnSubnotas(nota, { transaction: t }));
+}
 
 router.get("/proximo-numero", authMiddleware, async (req, res) => {
   try {
@@ -90,20 +114,19 @@ router.get("/proximo-numero", authMiddleware, async (req, res) => {
 
 // GET /api/notas-pedido
 // jefe_obra ve solo las suyas; otros ven todas. Filtros: ?obra_id= &estado=
-// ─────────────────────────────────────────────────────────────────────────────
 router.get("/", authMiddleware, async (req, res) => {
   try {
     const where = {};
-    const rol = req.user.rol;
-    if (rol === "jefe_obra") where.creado_por_id = req.user.id;
+    if (req.user.rol === "jefe_obra") where.creado_por_id = req.user.id;
     if (req.query.obra_id) where.obra_id = req.query.obra_id;
-    if (req.query.estado) where.estado = req.query.estado;
+    if (req.query.estado) where.estado = String(req.query.estado).split(",");
 
     const notas = await NotaPedido.findAll({
       where,
       include: [
         { model: Obra, as: "obra", attributes: ["id", "nombre"] },
         { model: Usuario, as: "creadoPor", attributes: ["id", "nombre", "email"] },
+        { model: NotaPedidoItem, as: "items", attributes: ["id"] },
       ],
       order: [["createdAt", "DESC"]],
     });
@@ -114,32 +137,29 @@ router.get("/", authMiddleware, async (req, res) => {
   }
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// GET /api/notas-pedido/:id — detalle con items+rubro
-// ─────────────────────────────────────────────────────────────────────────────
+// GET /api/notas-pedido/:id — detalle con renglones y rubro
 router.get("/:id", authMiddleware, async (req, res) => {
   try {
-    const nota = await NotaPedido.findByPk(req.params.id, {
-      include: [
-        { model: Obra, as: "obra", attributes: ["id", "nombre"] },
-        { model: Usuario, as: "creadoPor", attributes: ["id", "nombre", "email"] },
-        {
-          model: NotaPedidoItem,
-          as: "items",
-          include: [{ model: Rubro, as: "rubro" }],
-        },
-      ],
-    });
-    if (!nota) return res.status(404).json({ message: "Nota de pedido no encontrada" });
-
-    // jefe_obra solo puede ver la suya
-    if (req.user.rol === "jefe_obra" && nota.creado_por_id !== req.user.id) {
-      return res.status(403).json({ error: "Permiso denegado." });
-    }
-    res.json(nota);
+    res.json(await notaPara(req));
   } catch (err) {
-    console.error("Error obteniendo nota de pedido:", err);
-    res.status(500).json({ message: "Error al obtener nota de pedido" });
+    responderError(res, err, "Error al obtener nota de pedido");
+  }
+});
+
+// GET /api/notas-pedido/:id/subnotas — cada subnota con sus renglones y sus
+// proveedores (el estado de cada pedido). Para Compras, con el link para
+// mandar a mano lo que no salió.
+router.get("/:id/subnotas", authMiddleware, async (req, res) => {
+  try {
+    const nota = await notaPara(req);
+    await asegurarSubnotas(nota);
+    const deCompras = AUTORIZAN.includes(req.user.rol);
+    const subnotas = await subnotasParaPantalla(nota, { conTelefonos: deCompras });
+    const sin_subnota = (await NotaPedidoItem.findAll({ where: { nota_pedido_id: nota.id, subnota_id: null }, order: [["id", "ASC"]] }))
+      .map((i) => ({ id: i.id, descripcion: i.descripcion, cantidad: Number(i.cantidad), unidad: i.unidad }));
+    res.json({ nota: datosDeNota(nota), subnotas, sin_subnota });
+  } catch (err) {
+    responderError(res, err, "Error al obtener las subnotas");
   }
 });
 
@@ -273,108 +293,71 @@ router.post(
 );
 
 // POST /api/notas-pedido — crear nota (jefe_obra, admin)
-// Body: { numero, fecha, obra_id, items: [{rubro_id, descripcion, cantidad, unidad, observaciones}] }
-// ─────────────────────────────────────────────────────────────────────────────
-router.post(
-  "/",
-  authMiddleware,
-  hasRole(["admin", "jefe_obra"]),
-  async (req, res) => {
-    try {
-      // El número que manda la pantalla no se usa: lo pidió al abrir el
-      // formulario, y si otro guardó una nota mientras tanto, era el mismo.
-      const { fecha, obra_id, items = [] } = req.body;
-      if (!fecha || !obra_id) {
-        return res
-          .status(400)
-          .json({ message: "fecha y obra_id son requeridos" });
-      }
+// Body: { fecha, obra_id, items: [{rubro_id, descripcion, cantidad, unidad, observaciones}] }
+router.post("/", authMiddleware, hasRole(["admin", "jefe_obra"]), async (req, res) => {
+  try {
+    // El número que manda la pantalla no se usa: lo pidió al abrir el
+    // formulario, y si otro guardó una nota mientras tanto, era el mismo.
+    const { fecha, obra_id, items = [] } = req.body;
+    if (!fecha || !obra_id) return res.status(400).json({ message: "Falta la fecha o la obra." });
 
-      // La obra tiene que existir en Compras y estar abierta: a una cerrada no se
-      // le piden materiales (se reabre desde Obras si hace falta).
-      const obra = await Obra.findByPk(obra_id);
-      if (!obra) return res.status(400).json({ message: "Esa obra no existe. Dala de alta en Obras." });
-      if (!obra.activa) return res.status(400).json({ message: `La obra "${obra.nombre}" está cerrada: no se le pueden pedir materiales. Si sigue, reabrila desde Obras.` });
+    // La obra tiene que existir en Compras y estar abierta: a una cerrada no se
+    // le piden materiales (se reabre desde Obras si hace falta).
+    const obra = await Obra.findByPk(obra_id);
+    if (!obra) return res.status(400).json({ message: "Esa obra no existe. Dala de alta en Obras." });
+    if (!obra.activa) return res.status(400).json({ message: `La obra "${obra.nombre}" está cerrada: no se le pueden pedir materiales. Si sigue, reabrila desde Obras.` });
 
-      // El número se asigna al guardar, con la nota y sus renglones juntos: si
-      // otro guardó una al mismo tiempo y le tocó el mismo, el índice único lo
-      // frena y se prueba con el siguiente.
-      let nota = null;
-      for (let intento = 1; !nota; intento++) {
-        try {
-          nota = await sequelize.transaction(async (t) => {
-            const n = await NotaPedido.create({
-              numero: await generarProximoNumero(t),
-              fecha,
-              obra_id,
-              estado: "borrador",
-              creado_por_id: req.user.id,
-            }, { transaction: t });
-            for (const item of items) {
-              if (item.rubro_id && item.descripcion && item.cantidad && item.unidad) {
-                await NotaPedidoItem.create({ ...camposDeItem(item), nota_pedido_id: n.id }, { transaction: t });
-              }
+    // El número se asigna al guardar, con la nota y sus renglones juntos: si
+    // otro guardó una al mismo tiempo y le tocó el mismo, el índice único lo
+    // frena y se prueba con el siguiente.
+    let nota = null;
+    for (let intento = 1; !nota; intento++) {
+      try {
+        nota = await sequelize.transaction(async (t) => {
+          const n = await NotaPedido.create({
+            numero: await generarProximoNumero(t), fecha, obra_id, estado: "borrador", creado_por_id: req.user.id,
+          }, { transaction: t });
+          for (const item of items) {
+            if (item.rubro_id && item.descripcion && item.cantidad && item.unidad) {
+              await NotaPedidoItem.create({ ...camposDeItem(item), nota_pedido_id: n.id }, { transaction: t });
             }
-            return n;
-          });
-        } catch (err) {
-          if (!esRepetido(err) || intento >= 5) throw err;
-        }
+          }
+          return n;
+        });
+      } catch (err) {
+        if (!esRepetido(err) || intento >= 5) throw err;
       }
-
-      const result = await NotaPedido.findByPk(nota.id, {
-        include: [
-          { model: Obra, as: "obra", attributes: ["id", "nombre"] },
-          {
-            model: NotaPedidoItem,
-            as: "items",
-            include: [{ model: Rubro, as: "rubro" }],
-          },
-        ],
-      });
-      res.status(201).json(result);
-    } catch (err) {
-      console.error("Error creando nota de pedido:", err);
-      res.status(500).json({ message: "Error al crear nota de pedido" });
     }
+    res.status(201).json(await NotaPedido.findByPk(nota.id, { include: completa }));
+  } catch (err) {
+    console.error("Error creando nota de pedido:", err);
+    res.status(500).json({ message: "Error al crear nota de pedido" });
   }
-);
+});
 
-// ─────────────────────────────────────────────────────────────────────────────
-// PUT /api/notas-pedido/:id — editar cabecera + items
-// jefe_obra: solo si estado=borrador y es suya
-// control_gestion: solo si estado=pendiente_gestion
-// admin: siempre
-// Body: { numero, fecha, obra_id, notas_gestion, items: [...] }
-// ─────────────────────────────────────────────────────────────────────────────
+// PUT /api/notas-pedido/:id — editar cabecera + renglones
+//   jefe_obra: la suya, en borrador o devuelta por Compras
+//   admin: la cabecera siempre (el número solo él); los renglones, igual que el jefe
+// Los renglones no se tocan después de mandarla: ya están repartidos en
+// subnotas (y quizás pedidos a los proveedores). Si hay que cambiarlos, Compras
+// la devuelve al jefe.
+// Body: { numero, fecha, obra_id, items: [...] }
 router.put("/:id", authMiddleware, async (req, res) => {
   try {
-    const nota = await NotaPedido.findByPk(req.params.id);
-    if (!nota) return res.status(404).json({ message: "Nota de pedido no encontrada" });
-
     const rol = req.user.rol;
-
-    if (rol === "jefe_obra") {
-      if (nota.creado_por_id !== req.user.id)
-        return res.status(403).json({ error: "Permiso denegado." });
-      if (nota.estado !== "borrador")
-        return res
-          .status(400)
-          .json({ message: "Solo se puede editar en estado borrador." });
-    } else if (rol === "control_gestion") {
-      if (nota.estado !== "pendiente_gestion")
-        return res
-          .status(400)
-          .json({ message: "Solo se puede editar en estado pendiente_gestion." });
-    } else if (rol !== "admin") {
-      return res.status(403).json({ error: "Permiso denegado." });
+    if (!["admin", "jefe_obra"].includes(rol)) return res.status(403).json({ message: "Las notas las corrige el jefe de obra que las hizo (o un administrador)." });
+    const nota = await notaPara(req, { include: [] });
+    const editable = ["borrador", "rechazada"].includes(nota.estado);
+    if (rol === "jefe_obra" && !editable) {
+      return res.status(400).json({ message: "La nota ya está en Compras: no se puede editar. Si hay que cambiar algo, pedile a Compras que te la devuelva." });
     }
 
     const { items, ...datos } = req.body;
-    const update = {};
-    for (const campo of ["fecha", "notas_gestion"]) {
-      if (datos[campo] !== undefined) update[campo] = datos[campo];
+    if (Array.isArray(items) && !editable) {
+      return res.status(400).json({ message: "Los renglones se cambian con la nota en borrador o devuelta: esta ya está en Compras." });
     }
+    const update = {};
+    if (datos.fecha !== undefined) update.fecha = datos.fecha;
     // El número lo cambia solo el administrador (corregir uno), y sin repetir
     // otro: la pantalla de edición lo manda siempre, igual al que tenía.
     if (datos.numero !== undefined && String(datos.numero).trim() !== nota.numero) {
@@ -398,6 +381,12 @@ router.put("/:id", authMiddleware, async (req, res) => {
     // si fallaba uno al volver a crearlos, la nota quedaba sin la mitad.
     await sequelize.transaction(async (t) => {
       await nota.update(update, { transaction: t });
+      // Con el número nuevo, los códigos de las subnotas que todavía no salieron.
+      if (update.numero && nota.estado === "enviada") {
+        for (const s of await Subnota.findAll({ where: { nota_pedido_id: nota.id }, transaction: t })) {
+          await s.update({ codigo: codigoSubnota(update.numero, s.numero) }, { transaction: t });
+        }
+      }
       if (Array.isArray(items)) {
         await NotaPedidoItem.destroy({ where: { nota_pedido_id: nota.id }, transaction: t });
         for (const item of items) {
@@ -407,215 +396,255 @@ router.put("/:id", authMiddleware, async (req, res) => {
         }
       }
     });
-
-    const result = await NotaPedido.findByPk(nota.id, {
-      include: [
-        { model: Obra, as: "obra", attributes: ["id", "nombre"] },
-        {
-          model: NotaPedidoItem,
-          as: "items",
-          include: [{ model: Rubro, as: "rubro" }],
-        },
-      ],
-    });
-    res.json(result);
+    res.json(await NotaPedido.findByPk(nota.id, { include: completa }));
   } catch (err) {
     if (esRepetido(err)) return res.status(409).json({ message: "Ese número ya lo tiene otra nota." });
-    console.error("Error editando nota de pedido:", err);
-    res.status(500).json({ message: "Error al actualizar nota de pedido" });
+    responderError(res, err, "Error al actualizar nota de pedido");
   }
 });
 
-// ─────────────────────────────────────────────────────────────────────────────
-// PUT /api/notas-pedido/:id/enviar
-// borrador → pendiente_gestion + WA + email a Control de Gestión
-// ─────────────────────────────────────────────────────────────────────────────
-router.put(
-  "/:id/enviar",
-  authMiddleware,
-  hasRole(["admin", "jefe_obra"]),
-  async (req, res) => {
-    try {
-      const nota = await NotaPedido.findByPk(req.params.id, {
-        include: [
-          { model: Obra, as: "obra", attributes: ["id", "nombre"] },
-          {
-            model: NotaPedidoItem,
-            as: "items",
-            include: [{ model: Rubro, as: "rubro" }],
-          },
-          { model: Usuario, as: "creadoPor", attributes: ["id", "nombre", "email"] },
-        ],
-      });
-      if (!nota) return res.status(404).json({ message: "Nota de pedido no encontrada" });
-      if (nota.estado !== "borrador") {
-        return res
-          .status(400)
-          .json({ message: "Solo se puede enviar desde estado borrador." });
-      }
-      if (!nota.items || nota.items.length === 0) {
-        return res
-          .status(400)
-          .json({ message: "La nota debe tener al menos un ítem." });
-      }
-      if (req.user.rol === "jefe_obra" && nota.creado_por_id !== req.user.id) {
-        return res.status(403).json({ error: "Permiso denegado." });
-      }
-
-      await nota.update({ estado: "pendiente_gestion" });
-
-      // WhatsApp a Control de Gestión
-      const waCG = process.env.WHATSAPP_CONTROL_GESTION;
-      if (waCG) await sendWhatsApp(waCG, buildMsgControlGestion(nota));
-
-      // Email a Control de Gestión
-      const emailCG = process.env.EMAIL_CONTROL_GESTION;
-      if (emailCG) {
-        await sendMail(
-          emailCG,
-          `Nueva Nota de Pedido N° ${nota.numero} — ${nota.obra?.nombre || ""}`,
-          notifyControlGestion(nota)
-        );
-      }
-
-      res.json({ ok: true, message: "Nota enviada a Control de Gestión", nota });
-    } catch (err) {
-      console.error("Error enviando nota de pedido:", err);
-      res.status(500).json({ message: "Error al enviar nota de pedido" });
+// PUT /api/notas-pedido/:id/enviar — el jefe de obra se la manda a Compras.
+// borrador o rechazada → enviada. Se divide en subnotas por rubro, con sus
+// proveedores propuestos, y se le avisa a Compras.
+router.put("/:id/enviar", authMiddleware, hasRole(["admin", "jefe_obra"]), async (req, res) => {
+  try {
+    const nota = await notaPara(req);
+    if (!["borrador", "rechazada"].includes(nota.estado)) {
+      return res.status(400).json({ message: "La nota ya está en Compras." });
     }
+    if (!nota.items?.length) return res.status(400).json({ message: "La nota tiene que tener al menos un material." });
+
+    const subnotas = await sequelize.transaction(async (t) => {
+      await nota.update({ estado: "enviada", enviada_at: new Date() }, { transaction: t });
+      return dividirEnSubnotas(nota, { transaction: t });
+    });
+
+    await avisarACompras(
+      `📋 *Nueva nota de pedido para Compras*\nN° ${nota.numero} — ${nota.obra?.nombre || ""}\n` +
+      `${nota.items.length} material(es) en ${subnotas.length} subnota(s). Entrá al sistema para revisarla y autorizar los pedidos.`,
+      { asunto: `Nueva nota de pedido N° ${nota.numero} — ${nota.obra?.nombre || ""}`, html: correoNotaEnviada(nota) }
+    );
+
+    res.json({
+      ok: true,
+      message: `Nota enviada a Compras. Quedó dividida en ${subnotas.length} subnota(s) por rubro.`,
+      nota: datosDeNota(nota),
+      subnotas: subnotas.length,
+    });
+  } catch (err) {
+    responderError(res, err, "Error al enviar nota de pedido");
   }
-);
+});
 
-// ─────────────────────────────────────────────────────────────────────────────
-// PUT /api/notas-pedido/:id/aprobar
-// pendiente_gestion → aprobada + WA+email a Compras + WA a proveedores por rubro
-// ─────────────────────────────────────────────────────────────────────────────
-router.put(
-  "/:id/aprobar",
-  authMiddleware,
-  hasRole(["admin", "control_gestion"]),
-  async (req, res) => {
-    try {
-      const nota = await NotaPedido.findByPk(req.params.id, {
-        include: [
-          { model: Obra, as: "obra", attributes: ["id", "nombre"] },
-          {
-            model: NotaPedidoItem,
-            as: "items",
-            include: [{ model: Rubro, as: "rubro" }],
-          },
-        ],
-      });
-      if (!nota) return res.status(404).json({ message: "Nota de pedido no encontrada" });
-      if (nota.estado !== "pendiente_gestion") {
-        return res
-          .status(400)
-          .json({ message: "Solo se puede aprobar desde estado pendiente_gestion." });
-      }
-
-      // La aprobación y las cotizaciones pendientes van juntas: el proveedor
-      // que contesta por WhatsApp tiene que encontrar la suya
-      // (utils/pedidoCotizacion.js).
-      const { notas_gestion } = req.body;
-      const rubros = await rubrosConProveedores(nota);
-      await sequelize.transaction(async (t) => {
-        await nota.update({ estado: "aprobada", notas_gestion: notas_gestion ?? nota.notas_gestion }, { transaction: t });
-        await prepararCotizaciones(nota, rubros, { transaction: t });
-      });
-
-      // Los avisos, con la nota ya aprobada: si uno falla, no la desaprueba ni
-      // corta los demás, y la respuesta dice a quién no le llegó.
-      const waCompras = process.env.WHATSAPP_COMPRAS;
-      if (waCompras) await sendWhatsApp(waCompras, buildMsgCompras(nota));
-      const emailCompras = process.env.EMAIL_COMPRAS;
-      if (emailCompras) {
-        await sendMail(
-          emailCompras,
-          `Nota de Pedido Aprobada N° ${nota.numero} — ${nota.obra?.nombre || ""}`,
-          notifyCompras(nota)
-        );
-      }
-      const pedidos = await mandarPedidos(nota, rubros);
-
-      res.json({ ok: true, message: `Nota aprobada. ${textoDelPedido(pedidos)}`, nota, pedidos });
-    } catch (err) {
-      console.error("Error aprobando nota de pedido:", err);
-      res.status(500).json({ message: "Error al aprobar nota de pedido" });
-    }
-  }
-);
-
-// ─────────────────────────────────────────────────────────────────────────────
-// POST /api/notas-pedido/:id/reenviar-pedido — { proveedor_id? }
-// Vuelve a mandar el pedido de cotización de una nota aprobada: a los
-// proveedores que todavía no contestaron (también a los que se agregaron al
-// rubro después de aprobarla), o solo a uno. Para cuando el envío falló, el
-// proveedor perdió el mensaje o se cargó un proveedor nuevo.
-// ─────────────────────────────────────────────────────────────────────────────
-router.post(
-  "/:id/reenviar-pedido",
-  authMiddleware,
-  hasRole(["admin", "compras"]),
-  async (req, res) => {
-    try {
-      const nota = await NotaPedido.findByPk(req.params.id, { include: conRenglones });
-      if (!nota) return res.status(404).json({ message: "Nota de pedido no encontrada" });
-      if (nota.estado !== "aprobada") {
-        return res.status(400).json({ message: "El pedido de cotización se manda solo de notas aprobadas." });
-      }
-      const rubros = await rubrosConProveedores(nota);
-      const deLaNota = new Set(rubros.flatMap((r) => r.proveedores.map((p) => p.id)));
-      const uno = req.body?.proveedor_id ? Number(req.body.proveedor_id) : null;
-      if (uno && !deLaNota.has(uno)) {
-        return res.status(400).json({ message: "Ese proveedor no está en ninguno de los rubros de la nota (o está dado de baja)." });
-      }
-      await sequelize.transaction((t) => prepararCotizaciones(nota, rubros, { transaction: t }));
-      let a;
-      if (uno) a = new Set([uno]);
-      else {
-        const pendientes = await Cotizacion.findAll({ where: { nota_pedido_id: nota.id, estado: "pendiente" }, attributes: ["proveedor_id"] });
-        a = new Set(pendientes.map((c) => c.proveedor_id).filter((id) => deLaNota.has(id)));
-      }
-      if (!a.size) {
-        return res.json({ ok: true, message: "Todos los proveedores de la nota ya contestaron: no hay a quién reenviarle.", pedidos: null });
-      }
-      const pedidos = await mandarPedidos(nota, rubros, { soloProveedores: a });
-      res.json({ ok: true, message: textoDelPedido(pedidos), pedidos });
-    } catch (err) {
-      console.error("Error reenviando el pedido de cotización:", err);
-      res.status(500).json({ message: "Error al reenviar el pedido de cotización" });
-    }
-  }
-);
-
-// ─────────────────────────────────────────────────────────────────────────────
-// PUT /api/notas-pedido/:id/rechazar
-// pendiente_gestion → rechazada
+// PUT /api/notas-pedido/:id/rechazar — Compras se la devuelve al jefe de obra.
+// enviada → rechazada, con el motivo. Las subnotas se deshacen: cuando la
+// vuelva a mandar se arman de nuevo con lo que haya corregido.
 // Body: { motivo_rechazo }
-// ─────────────────────────────────────────────────────────────────────────────
-router.put(
-  "/:id/rechazar",
-  authMiddleware,
-  hasRole(["admin", "control_gestion"]),
-  async (req, res) => {
-    try {
-      const nota = await NotaPedido.findByPk(req.params.id);
-      if (!nota) return res.status(404).json({ message: "Nota de pedido no encontrada" });
-      if (nota.estado !== "pendiente_gestion") {
-        return res
-          .status(400)
-          .json({ message: "Solo se puede rechazar desde estado pendiente_gestion." });
-      }
-
-      const { motivo_rechazo } = req.body;
-      await nota.update({ estado: "rechazada", motivo_rechazo: motivo_rechazo || null });
-
-      res.json({ ok: true, message: "Nota rechazada", nota });
-    } catch (err) {
-      console.error("Error rechazando nota de pedido:", err);
-      res.status(500).json({ message: "Error al rechazar nota de pedido" });
-    }
+router.put("/:id/rechazar", authMiddleware, hasRole(AUTORIZAN), async (req, res) => {
+  try {
+    const nota = await notaPara(req, { include: [] });
+    if (nota.estado !== "enviada") return res.status(400).json({ message: "Solo se devuelve una nota que llegó a Compras y todavía no se autorizó." });
+    const motivo = String(req.body?.motivo_rechazo || "").trim();
+    if (!motivo) return res.status(400).json({ message: "Escribí por qué se la devolvés al jefe de obra: es lo que va a leer." });
+    await sequelize.transaction(async (t) => {
+      await borrarSubnotas(nota.id, { transaction: t });
+      await nota.update({ estado: "rechazada", motivo_rechazo: motivo.slice(0, 2000) }, { transaction: t });
+    });
+    res.json({ ok: true, message: "Nota devuelta al jefe de obra.", nota: datosDeNota(nota) });
+  } catch (err) {
+    responderError(res, err, "Error al devolver la nota");
   }
-);
+});
+
+// ── La vista previa de Compras (con la nota enviada) ─────────────────────────
+
+// POST /api/notas-pedido/:id/subnotas — { nombre, rubro_id? } una subnota nueva, vacía
+router.post("/:id/subnotas", authMiddleware, hasRole(AUTORIZAN), async (req, res) => {
+  try {
+    const nota = await notaPara(req, { include: [] });
+    enPreparacion(nota);
+    const nombre = String(req.body?.nombre || "").trim().replace(/\s+/g, " ");
+    if (!nombre) return res.status(400).json({ message: "Ponele un nombre a la subnota." });
+    const rubro_id = req.body?.rubro_id ? Number(req.body.rubro_id) : null;
+    if (rubro_id && !(await Rubro.findByPk(rubro_id))) return res.status(400).json({ message: "Ese rubro no existe." });
+    const sub = await sequelize.transaction(async (t) => {
+      const n = await proximoNumero(nota.id, { transaction: t });
+      return Subnota.create({ nota_pedido_id: nota.id, numero: n, codigo: codigoSubnota(nota.numero, n), nombre: nombre.slice(0, 120), rubro_id, estado: "preparacion" }, { transaction: t });
+    });
+    res.status(201).json(sub);
+  } catch (err) {
+    responderError(res, err, "Error al crear la subnota", { repetido: "Otra persona creó una subnota al mismo tiempo: probá de nuevo." });
+  }
+});
+
+// PUT /api/notas-pedido/:id/subnotas/:subId — { nombre } renombrarla (también
+// después de autorizar: el código no cambia)
+router.put("/:id/subnotas/:subId", authMiddleware, hasRole(AUTORIZAN), async (req, res) => {
+  try {
+    const nota = await notaPara(req, { include: [] });
+    if (!["enviada", "en_cotizacion"].includes(nota.estado)) return res.status(400).json({ message: "Esta nota ya no se puede cambiar." });
+    const sub = await subnotaDe(nota, req.params.subId);
+    const nombre = String(req.body?.nombre || "").trim().replace(/\s+/g, " ");
+    if (!nombre) return res.status(400).json({ message: "La subnota tiene que tener un nombre." });
+    await sub.update({ nombre: nombre.slice(0, 120) });
+    res.json(sub);
+  } catch (err) {
+    responderError(res, err, "Error al renombrar la subnota");
+  }
+});
+
+// DELETE /api/notas-pedido/:id/subnotas/:subId — borrar una subnota vacía
+router.delete("/:id/subnotas/:subId", authMiddleware, hasRole(AUTORIZAN), async (req, res) => {
+  try {
+    const nota = await notaPara(req, { include: [] });
+    enPreparacion(nota);
+    const sub = await subnotaDe(nota, req.params.subId);
+    if (await NotaPedidoItem.count({ where: { subnota_id: sub.id } })) {
+      return res.status(400).json({ message: `La subnota ${sub.codigo} tiene renglones: movelos a otra antes de borrarla.` });
+    }
+    await sequelize.transaction(async (t) => {
+      await Cotizacion.destroy({ where: { subnota_id: sub.id }, transaction: t });
+      await sub.destroy({ transaction: t });
+      await renumerar(nota, { transaction: t });
+    });
+    res.json({ ok: true, message: "Subnota borrada." });
+  } catch (err) {
+    responderError(res, err, "Error al borrar la subnota");
+  }
+});
+
+// PUT /api/notas-pedido/:id/renglones/:itemId — { subnota_id } mover un renglón a otra subnota
+router.put("/:id/renglones/:itemId", authMiddleware, hasRole(AUTORIZAN), async (req, res) => {
+  try {
+    const nota = await notaPara(req, { include: [] });
+    enPreparacion(nota);
+    const item = await NotaPedidoItem.findOne({ where: { id: req.params.itemId, nota_pedido_id: nota.id } });
+    if (!item) return res.status(404).json({ message: "Ese renglón no es de esta nota." });
+    const sub = await subnotaDe(nota, req.body?.subnota_id);
+    await item.update({ subnota_id: sub.id });
+    res.json({ ok: true, message: `"${item.descripcion}" pasó a ${sub.codigo} (${sub.nombre}).` });
+  } catch (err) {
+    responderError(res, err, "Error al mover el renglón");
+  }
+});
+
+// POST /api/notas-pedido/:id/subnotas/:subId/proveedores — { proveedor_id, enviar? }
+// Agrega un proveedor a la subnota (cualquiera activo, no solo los del rubro).
+// Con la nota ya en cotización, se le manda el pedido en el momento (salvo
+// enviar: false, por ejemplo si su presupuesto llegó por otro lado).
+router.post("/:id/subnotas/:subId/proveedores", authMiddleware, hasRole(AUTORIZAN), async (req, res) => {
+  try {
+    const nota = await notaPara(req, { include: [] });
+    if (!["enviada", "en_cotizacion"].includes(nota.estado)) return res.status(400).json({ message: "A esta nota ya no se le agregan proveedores." });
+    const sub = await subnotaDe(nota, req.params.subId);
+    if (sub.estado === "adjudicada") return res.status(400).json({ message: `La subnota ${sub.codigo} ya está adjudicada.` });
+    const proveedor = await Proveedor.findByPk(req.body?.proveedor_id);
+    if (!proveedor || !proveedor.activo) return res.status(400).json({ message: "Ese proveedor no existe o está dado de baja." });
+    if (await Cotizacion.findOne({ where: { subnota_id: sub.id, proveedor_id: proveedor.id } })) {
+      return res.status(409).json({ message: `${proveedor.nombre} ya está en la subnota ${sub.codigo}.` });
+    }
+    const preparando = nota.estado === "enviada";
+    const cot = await Cotizacion.create({
+      nota_pedido_id: nota.id, subnota_id: sub.id, proveedor_id: proveedor.id, fecha: hoyArgentina(),
+      estado: preparando ? "por_enviar" : "pendiente",
+    });
+    let envio = null;
+    if (!preparando && req.body?.enviar !== false) envio = await mandarPedido(await cargarCotizacion(cot.id));
+    res.status(201).json({
+      ok: true, cotizacion_id: cot.id, envio,
+      message: `${proveedor.nombre} agregado a ${sub.codigo}.${envio ? ` ${textoDeEnvios(agrupar([envio]))}` : ""}`,
+    });
+  } catch (err) {
+    responderError(res, err, "Error al agregar el proveedor", { repetido: "Ese proveedor ya está en la subnota." });
+  }
+});
+
+// DELETE /api/notas-pedido/:id/subnotas/:subId/proveedores/:proveedorId — sacarlo
+// de la subnota. Antes de autorizar, siempre; después, solo si todavía no contestó.
+router.delete("/:id/subnotas/:subId/proveedores/:proveedorId", authMiddleware, hasRole(AUTORIZAN), async (req, res) => {
+  try {
+    const nota = await notaPara(req, { include: [] });
+    const sub = await subnotaDe(nota, req.params.subId);
+    const cot = await Cotizacion.findOne({ where: { subnota_id: sub.id, proveedor_id: req.params.proveedorId }, include: [{ model: CotizacionItem, as: "items" }] });
+    if (!cot) return res.status(404).json({ message: "Ese proveedor no está en la subnota." });
+    if (cot.estado !== "por_enviar" && (cot.estado !== "pendiente" || cot.items.length)) {
+      return res.status(400).json({ message: "Ese proveedor ya contestó: su cotización queda en el cuadro. Si no sirve, no la adjudiques." });
+    }
+    await sequelize.transaction(async (t) => {
+      await CotizacionItem.destroy({ where: { cotizacion_id: cot.id }, transaction: t });
+      await cot.destroy({ transaction: t });
+    });
+    res.json({ ok: true, message: "Proveedor sacado de la subnota." });
+  } catch (err) {
+    responderError(res, err, "Error al sacar el proveedor");
+  }
+});
+
+// PUT /api/notas-pedido/:id/autorizar — Compras autoriza y salen los pedidos.
+// enviada → en_cotizacion. Cada subnota tiene que tener renglones y al menos
+// un proveedor. Sale un pedido por subnota y proveedor, con el PDF de esa
+// subnota; un envío que falla no corta los demás.
+router.put("/:id/autorizar", authMiddleware, hasRole(AUTORIZAN), async (req, res) => {
+  try {
+    const nota = await notaPara(req, { include: [] });
+    if (nota.estado !== "enviada") return res.status(400).json({ message: "Solo se autoriza una nota que llegó a Compras y todavía no se autorizó." });
+    await asegurarSubnotas(nota);
+    const sueltos = await NotaPedidoItem.count({ where: { nota_pedido_id: nota.id, subnota_id: null } });
+    if (sueltos) return res.status(400).json({ message: `Hay ${sueltos} renglón(es) sin subnota: ponelos en alguna.` });
+    const subnotas = await Subnota.findAll({
+      where: { nota_pedido_id: nota.id },
+      include: [{ model: NotaPedidoItem, as: "items", attributes: ["id"] }, { model: Cotizacion, as: "cotizaciones", attributes: ["id"] }],
+      order: [["numero", "ASC"]],
+    });
+    if (!subnotas.length) return res.status(400).json({ message: "La nota no tiene subnotas." });
+    const vacias = subnotas.filter((s) => !s.items.length);
+    if (vacias.length) return res.status(400).json({ message: `La subnota ${vacias.map((s) => s.codigo).join(", ")} no tiene renglones: borrala o mové algo ahí.` });
+    const sinProveedor = subnotas.filter((s) => !s.cotizaciones.length);
+    if (sinProveedor.length) {
+      return res.status(400).json({ message: `${sinProveedor.map((s) => `${s.codigo} (${s.nombre})`).join(", ")}: no tiene proveedores. Agregá al menos uno.` });
+    }
+
+    const ids = await sequelize.transaction(async (t) => {
+      await nota.update({ estado: "en_cotizacion", autorizada_at: new Date(), autorizada_por_id: req.user.id }, { transaction: t });
+      await Subnota.update({ estado: "cotizando" }, { where: { nota_pedido_id: nota.id }, transaction: t });
+      const cots = await Cotizacion.findAll({ where: { subnota_id: { [Op.in]: subnotas.map((s) => s.id) }, estado: "por_enviar" }, order: [["subnota_id", "ASC"], ["id", "ASC"]], transaction: t });
+      await Cotizacion.update({ estado: "pendiente", fecha: hoyArgentina() }, { where: { id: { [Op.in]: cots.map((c) => c.id) } }, transaction: t });
+      return cots.map((c) => c.id);
+    });
+
+    // Con la nota ya autorizada: si un envío falla, no la desautoriza.
+    const cots = [];
+    for (const id of ids) cots.push(await cargarCotizacion(id));
+    const pedidos = await mandarPedidos(cots);
+    res.json({ ok: true, message: `Pedidos autorizados. ${textoDeEnvios(pedidos)}`, nota: datosDeNota(await NotaPedido.findByPk(nota.id)), pedidos });
+  } catch (err) {
+    responderError(res, err, "Error al autorizar la nota");
+  }
+});
+
+// POST /api/notas-pedido/:id/reenviar-pedido — { cotizacion_id? }
+// Vuelve a mandar el pedido: a uno, o a todos los que todavía no contestaron.
+router.post("/:id/reenviar-pedido", authMiddleware, hasRole(AUTORIZAN), async (req, res) => {
+  try {
+    const nota = await notaPara(req, { include: [] });
+    if (nota.estado !== "en_cotizacion") return res.status(400).json({ message: "El pedido se reenvía con la nota en cotización." });
+    let ids;
+    if (req.body?.cotizacion_id) {
+      const c = await Cotizacion.findOne({ where: { id: req.body.cotizacion_id, nota_pedido_id: nota.id } });
+      if (!c) return res.status(404).json({ message: "Ese pedido no es de esta nota." });
+      if (["adjudicada", "por_enviar"].includes(c.estado)) return res.status(400).json({ message: "A ese proveedor no hay que reenviarle el pedido." });
+      ids = [c.id];
+    } else {
+      ids = (await Cotizacion.findAll({ where: { nota_pedido_id: nota.id, estado: "pendiente", subnota_id: { [Op.ne]: null } }, order: [["id", "ASC"]] })).map((c) => c.id);
+    }
+    if (!ids.length) return res.json({ ok: true, message: "Todos los proveedores ya contestaron: no hay a quién reenviarle.", pedidos: agrupar([]) });
+    const cots = [];
+    for (const id of ids) cots.push(await cargarCotizacion(id));
+    const pedidos = await mandarPedidos(cots);
+    res.json({ ok: true, message: textoDeEnvios(pedidos), pedidos });
+  } catch (err) {
+    responderError(res, err, "Error al reenviar el pedido de cotización");
+  }
+});
 
 export default router;

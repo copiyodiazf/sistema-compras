@@ -11,14 +11,14 @@ import AgregarNotaPedidoView from "../views/AgregarNotaPedidoView.vue";
 import NotaPedidoDetalleView from "../views/NotaPedidoDetalleView.vue";
 import ProveedoresView from "../views/ProveedoresView.vue";
 import RubrosView from "../views/RubrosView.vue";
-import CotizacionView from "../views/CotizacionView.vue";
+import PedidosCotizacionView from "../views/PedidosCotizacionView.vue";
 import CuadroComparativoView from "../views/CuadroComparativoView.vue";
 import CuadrosComparativosView from "../views/CuadrosComparativosView.vue";
 import GlosarioView from "../views/GlosarioView.vue";
 import ObrasView from "../views/ObrasView.vue";
 
-// Las mismas pantallas y direcciones que tenía el circuito de compras dentro
-// del Sistema de Costos, ahora en su propio sistema (29/11/2026).
+// Las pantallas del circuito de compras (circuito nuevo, 02/12/2026: la nota va
+// del jefe de obra directo a Compras, dividida en subnotas).
 const routes = [
   { path: "/", name: "Login", component: LoginView, meta: { requiresAuth: false } },
   {
@@ -37,18 +37,19 @@ const routes = [
       { path: "notas-pedido/nueva", name: "NuevaNotaPedido", component: AgregarNotaPedidoView, meta: { requiresAuth: true, requiresRole: "canCreateNota" } },
       { path: "notas-pedido/:notaId(\\d+)/editar", name: "EditarNotaPedido", component: AgregarNotaPedidoView, props: true, meta: { requiresAuth: true, requiresRole: "canCreateNota" } },
       { path: "notas-pedido/:notaId(\\d+)", name: "NotaPedidoDetalle", component: NotaPedidoDetalleView, props: true, meta: { requiresAuth: true, requiresRole: "canAccessNotas" } },
-      { path: "notas-pedido/:notaId(\\d+)/cotizar", name: "CotizarNota", component: CotizacionView, props: true, meta: { requiresAuth: true, requiresRole: "canEnterCotizaciones" } },
-      { path: "notas-pedido/:notaId(\\d+)/comparativo", name: "CuadroComparativo", component: CuadroComparativoView, props: true, meta: { requiresAuth: true, requiresRole: "canAccessNotas" } },
+      // Los pedidos a los proveedores (subnota × proveedor): reenviar, a mano, cargar o subir el presupuesto.
+      { path: "notas-pedido/:notaId(\\d+)/pedidos", name: "PedidosNota", component: PedidosCotizacionView, props: true, meta: { requiresAuth: true, requiresRole: "canEnterCotizaciones" } },
+      { path: "notas-pedido/:notaId(\\d+)/comparativo", name: "CuadroComparativo", component: CuadroComparativoView, props: true, meta: { requiresAuth: true, requiresRole: "canVerCuadros" } },
 
       // ── Las mismas, dentro de una obra (el panel lateral) ───────────────
       { path: "obra/:obraId(\\d+)/notas-pedido", name: "NotasPedidoObra", component: NotasPedidoView, props: true, meta: { requiresAuth: true, requiresRole: "canAccessNotas" } },
       { path: "obra/:obraId(\\d+)/notas-pedido/nueva", name: "NuevaNotaPedidoObra", component: AgregarNotaPedidoView, props: true, meta: { requiresAuth: true, requiresRole: "canCreateNota" } },
       { path: "obra/:obraId(\\d+)/notas-pedido/:notaId(\\d+)/editar", name: "EditarNotaPedidoObra", component: AgregarNotaPedidoView, props: true, meta: { requiresAuth: true, requiresRole: "canCreateNota" } },
       { path: "obra/:obraId(\\d+)/notas-pedido/:notaId(\\d+)", name: "NotaPedidoDetalleObra", component: NotaPedidoDetalleView, props: true, meta: { requiresAuth: true, requiresRole: "canAccessNotas" } },
-      { path: "obra/:obraId(\\d+)/notas-pedido/:notaId(\\d+)/cotizar", name: "CotizarNotaObra", component: CotizacionView, props: true, meta: { requiresAuth: true, requiresRole: "canEnterCotizaciones" } },
-      { path: "obra/:obraId(\\d+)/notas-pedido/:notaId(\\d+)/comparativo", name: "CuadroComparativoObra", component: CuadroComparativoView, props: true, meta: { requiresAuth: true, requiresRole: "canAccessNotas" } },
+      { path: "obra/:obraId(\\d+)/notas-pedido/:notaId(\\d+)/pedidos", name: "PedidosNotaObra", component: PedidosCotizacionView, props: true, meta: { requiresAuth: true, requiresRole: "canEnterCotizaciones" } },
+      { path: "obra/:obraId(\\d+)/notas-pedido/:notaId(\\d+)/comparativo", name: "CuadroComparativoObra", component: CuadroComparativoView, props: true, meta: { requiresAuth: true, requiresRole: "canVerCuadros" } },
 
-      // ── Cuadros comparativos de todas las notas aprobadas ───────────────
+      // ── La bandeja de Compras: para autorizar, en cotización y cerradas ──
       { path: "cuadros-comparativos", name: "CuadrosComparativos", component: CuadrosComparativosView, meta: { requiresAuth: true, requiresRole: "canVerCuadros" } },
       { path: "obra/:obraId(\\d+)/cuadros-comparativos", name: "CuadrosComparativosObra", component: CuadrosComparativosView, props: true, meta: { requiresAuth: true, requiresRole: "canVerCuadros" } },
 
@@ -83,9 +84,8 @@ router.beforeEach((to, from, next) => {
     return next({ name: "CambiarPassword" });
   }
 
-  // Al entrar, cada uno a lo suyo: compras a los cuadros comparativos; los
-  // demás, a las notas de pedido (control de gestión ve primero las que esperan
-  // su aprobación, NotasPedidoView ya filtra por eso).
+  // Al entrar, cada uno a lo suyo: Compras a su bandeja (las notas para
+  // autorizar y las que están en cotización); los demás, a las notas de pedido.
   if (to.name === "DashboardHome" && authStore.isLoggedIn) {
     if (authStore.isCompras) return next({ name: "CuadrosComparativos" });
     return next({ name: "NotasPedido" });

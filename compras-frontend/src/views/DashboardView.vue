@@ -72,7 +72,7 @@ import { empresa } from "../config/empresa.js";
 const ROL = {
   admin: "Administrador",
   jefe_obra: "Jefe de obra",
-  control_gestion: "Control de gestión",
+  control_gestion: "Control de gestión (solo mira)",
   compras: "Compras",
 };
 
@@ -89,9 +89,9 @@ export default {
       const a = this.authStore;
       return [
         { texto: "Notas de pedido", icono: "fa-clipboard-list", ruta: "NotasPedido", clase: "btn-notas", ver: a.canAccessNotas,
-          tambien: ["NotasPedidoObra", "NotaPedidoDetalle", "NotaPedidoDetalleObra", "EditarNotaPedido", "EditarNotaPedidoObra", "CotizarNota", "CotizarNotaObra", "CuadroComparativo", "CuadroComparativoObra"] },
+          tambien: ["NotasPedidoObra", "NotaPedidoDetalle", "NotaPedidoDetalleObra", "EditarNotaPedido", "EditarNotaPedidoObra", "PedidosNota", "PedidosNotaObra"] },
         { texto: "Nueva nota", icono: "fa-plus", ruta: "NuevaNotaPedido", clase: "btn-create-obra", ver: a.canCreateNota, tambien: ["NuevaNotaPedidoObra"] },
-        { texto: "Cuadros comparativos", icono: "fa-table-columns", ruta: "CuadrosComparativos", clase: "btn-cheques", ver: a.canVerCuadros, tambien: ["CuadrosComparativosObra"] },
+        { texto: a.isCompras || a.isAdmin ? "Compras: autorizar y comparar" : "Cuadros comparativos", icono: "fa-table-columns", ruta: "CuadrosComparativos", clase: "btn-cheques", ver: a.canVerCuadros, tambien: ["CuadrosComparativosObra", "CuadroComparativo", "CuadroComparativoObra"] },
         { texto: "Obras", icono: "fa-hard-hat", ruta: "Obras", clase: "btn-ingresos", ver: a.canManageObras },
         { texto: "Proveedores", icono: "fa-truck", ruta: "Proveedores", clase: "btn-proveedores", ver: a.canViewProveedores },
         { texto: "Glosario", icono: "fa-book", ruta: "Glosario", clase: "btn-info", ver: a.canManageGlosario },

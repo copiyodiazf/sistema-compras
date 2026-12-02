@@ -1,24 +1,27 @@
-// El pedido de cotización a los proveedores de cada rubro de una nota.
+// El pedido de cotización de cada subnota a cada proveedor (circuito nuevo,
+// 02/12/2026), y el pedido de mejora de precio.
 //
-// Al aprobar una nota, a cada proveedor activo de sus rubros se le manda por
-// WhatsApp un saludo y el PDF con lo que se pide. Revisión del 30/11/2026:
-//
-// - Se le deja una cotización "pendiente". Sin ella, cuando el proveedor
-//   contestaba con su presupuesto (foto, PDF o planilla), el webhook buscaba una
-//   cotización pendiente, no la encontraba y la respuesta se perdía: la lectura
-//   automática de presupuestos nunca había funcionado (tampoco en Costos).
-// - Un envío que falla no corta los demás ni deshace la aprobación. Antes iba
-//   todo en el mismo paso: si fallaba a mitad, la nota quedaba aprobada, la
-//   pantalla decía error, unos proveedores tenían el pedido y otros no, y no
-//   había cómo reintentar. Ahora se devuelve a quién salió y a quién no, y se
-//   puede reenviar (POST /notas-pedido/:id/reenviar-pedido).
-import { Op } from "sequelize";
-import Proveedor from "../models/Proveedor.js";
-import ProveedorRubro from "../models/ProveedorRubro.js";
+// Cuando Compras autoriza la nota sale un mensaje por subnota y proveedor, con
+// el PDF de esa subnota (utils/pdfSolicitud.js). Por dónde sale:
+//   1. WhatsApp de Meta (utils/whatsappMeta.js), si está configurado: una
+//      plantilla aprobada con el PDF en el encabezado;
+//   2. UltraMsg, si está configurado (lo de antes, queda como alternativa);
+//   3. si no hay nada, queda "para mandar a mano": la pantalla ofrece el link
+//      de WhatsApp con el texto ya escrito y el botón para bajar el PDF, y
+//      Compras avisa cuando lo mandó.
+// Un envío que falla no corta los demás: cada cotización guarda cómo le fue
+// (envio_estado, envio_motivo, envio_fecha, envio_mensaje_id) y la respuesta
+// dice a quién salió, a quién no y por qué.
 import Cotizacion from "../models/Cotizacion.js";
-import { sendWhatsApp, sendWhatsAppDocument } from "../routes/whatsapp.js";
+import NotaPedido from "../models/NotaPedido.js";
+import NotaPedidoItem from "../models/NotaPedidoItem.js";
+import Subnota from "../models/Subnota.js";
+import Proveedor from "../models/Proveedor.js";
+import Obra from "../models/Obra.js";
 import { generarPdfSolicitud } from "./pdfSolicitud.js";
-import { hoyArgentina } from "./fechas.js";
+import * as meta from "./whatsappMeta.js";
+import { ultraMsgConfigurado, sendWhatsApp, sendWhatsAppDocument } from "./ultramsg.js";
+import { empresa } from "../config/empresa.js";
 
 // La hora de Argentina: en Render el servidor está en UTC, y a las 17 de acá
 // el saludo decía "Buenas noches".
@@ -29,103 +32,170 @@ function saludoSegunHora() {
   return "Buenas noches";
 }
 
-function mensajeDeSaludo() {
+// "6.000" (como lo devuelve la base) → "6"; "2.500" → "2,5".
+const fmtCantidad = (c) => Number(c).toLocaleString("es-AR", { maximumFractionDigits: 3 });
+
+/** El texto del pedido para mandarlo a mano (con la lista, porque el PDF se adjunta aparte). */
+export function textoDelPedido({ nota, subnota, items, proveedor }) {
+  const lineas = [...(items || [])].sort((a, b) => a.id - b.id)
+    .map((i) => `• ${i.descripcion}: ${fmtCantidad(i.cantidad)} ${i.unidad}${i.observaciones ? ` (${i.observaciones})` : ""}`);
   return (
-    `${saludoSegunHora()}, solicitamos cotización de los siguientes materiales.\n` +
-    `Por favor indicar además formas y plazos de pago.`
+    `${saludoSegunHora()}${proveedor?.nombre ? `, ${proveedor.nombre}` : ""}. Te escribimos de ${empresa.nombre}.\n` +
+    `Te pedimos cotización del pedido *${subnota.codigo}* (${subnota.nombre})${nota?.obra?.nombre ? ` para la obra ${nota.obra.nombre}` : ""}:\n` +
+    `${lineas.join("\n")}\n\n` +
+    `Por favor indicá el precio de cada material, la forma de pago, el plazo de entrega y si incluye flete e IVA. ` +
+    `Al contestar, mencioná el código ${subnota.codigo}. ¡Gracias!`
   );
 }
 
-/**
- * Los rubros de la nota, cada uno con sus renglones y sus proveedores activos.
- * `nota` viene con `items` (y su `rubro`).
- * @returns {Promise<Array<{ rubro_id, nombre, items, proveedores }>>}
- */
-export async function rubrosConProveedores(nota) {
-  const porRubro = new Map();
-  for (const item of nota.items || []) {
-    const r = porRubro.get(item.rubro_id) || { rubro_id: item.rubro_id, nombre: item.rubro?.nombre || "Sin rubro", items: [], proveedores: [] };
-    r.items.push(item);
-    porRubro.set(item.rubro_id, r);
-  }
-  if (!porRubro.size) return [];
-  const relaciones = await ProveedorRubro.findAll({
-    where: { rubro_id: { [Op.in]: [...porRubro.keys()] } },
-    include: [{ model: Proveedor, as: "proveedor", where: { activo: true } }],
+export const nombreDelPdf = (subnota) => `Pedido_${subnota.codigo}.pdf`.replace(/[^\w.\-]+/g, "_");
+
+/** La cotización con todo lo que hace falta para mandarle el pedido. */
+export function cargarCotizacion(id, { transaction } = {}) {
+  return Cotizacion.findByPk(id, {
+    include: [
+      { model: Proveedor, as: "proveedor" },
+      { model: Subnota, as: "subnota", include: [{ model: NotaPedidoItem, as: "items" }] },
+      { model: NotaPedido, as: "notaPedido", include: [{ model: Obra, as: "obra", attributes: ["id", "nombre"] }] },
+    ],
+    transaction,
   });
-  for (const pr of relaciones) porRubro.get(pr.rubro_id)?.proveedores.push(pr.proveedor);
-  return [...porRubro.values()];
 }
 
-/**
- * Deja una cotización "pendiente" para cada proveedor con teléfono al que se le
- * pide (una por proveedor y nota: si ya tiene, no se toca). Así su respuesta
- * por WhatsApp encuentra dónde cargarse.
- */
-export async function prepararCotizaciones(nota, rubros, { transaction } = {}) {
-  const ids = [...new Set(rubros.flatMap((r) => r.proveedores.filter((p) => p.telefono).map((p) => p.id)))];
-  if (!ids.length) return;
-  const ya = new Set((await Cotizacion.findAll({
-    where: { nota_pedido_id: nota.id, proveedor_id: { [Op.in]: ids } }, attributes: ["proveedor_id"], transaction,
-  })).map((c) => c.proveedor_id));
-  for (const proveedor_id of ids.filter((id) => !ya.has(id))) {
-    await Cotizacion.create({ nota_pedido_id: nota.id, proveedor_id, fecha: hoyArgentina(), estado: "pendiente" }, { transaction });
-  }
+/** El PDF del pedido de una cotización (para mandarlo o bajarlo). */
+export function pdfDelPedido(cot) {
+  return generarPdfSolicitud(cot.notaPedido, cot.subnota, [...(cot.subnota?.items || [])].sort((a, b) => a.id - b.id));
 }
 
-function motivoLegible(m) {
-  const t = typeof m === "string" ? m : JSON.stringify(m || "");
-  if (/no configurado/i.test(t)) return "el WhatsApp no está configurado en el servidor";
-  return t.slice(0, 120) || "no se pudo mandar";
-}
+/** El último pedido de mejora que se le hizo (está en el historial). */
+export const ultimaMejora = (cot) => (cot.historial || []).slice(-1)[0]?.mejora_pedida || null;
 
-/**
- * Manda el pedido (saludo + PDF por rubro). Nunca tira error: devuelve a quién
- * salió y a quién no. Con `soloProveedores` (un Set de ids) se manda solo a esos.
- */
-export async function mandarPedidos(nota, rubros, { soloProveedores = null } = {}) {
-  const enviados = new Set();
-  const fallidos = new Map();
-  const sinTelefono = new Set();
-  const rubrosSinProveedores = [];
-  for (const r of rubros) {
-    const destinatarios = r.proveedores.filter((p) => !soloProveedores || soloProveedores.has(p.id));
-    if (!r.proveedores.length) { rubrosSinProveedores.push(r.nombre); continue; }
-    if (!destinatarios.length) continue;
-    let base64 = null;
-    try {
-      base64 = (await generarPdfSolicitud(nota, r.nombre, r.items)).toString("base64");
-    } catch (err) {
-      console.error(`⛔ No se pudo armar el PDF del rubro ${r.nombre}:`, err.message);
-      for (const p of destinatarios) if (p.telefono) fallidos.set(p.nombre, "no se pudo armar el PDF del pedido");
-      continue;
-    }
-    const archivo = `Solicitud_Cotizacion_N${nota.numero}_${r.nombre}.pdf`.replace(/[^\w.\-]+/g, "_");
-    for (const p of destinatarios) {
-      if (!p.telefono) { sinTelefono.add(p.nombre); continue; }
-      const saludo = await sendWhatsApp(p.telefono, mensajeDeSaludo());
-      const doc = saludo.ok ? await sendWhatsAppDocument(p.telefono, base64, archivo, "") : saludo;
-      if (saludo.ok && doc.ok) enviados.add(p.nombre);
-      else fallidos.set(p.nombre, motivoLegible(doc.message));
-    }
-  }
+/** El texto y el link de WhatsApp para mandar a mano el último mensaje (pedido o mejora). */
+export function linkAMano(cot, { nota, subnota, items }) {
+  const proveedor = cot.proveedor;
+  const texto = cot.envio_tipo === "mejora"
+    ? ultimaMejora(cot)?.texto || ""
+    : textoDelPedido({ nota, subnota, items, proveedor });
   return {
-    enviados: [...enviados].filter((n) => !fallidos.has(n)),
-    fallidos: [...fallidos].map(([proveedor, motivo]) => ({ proveedor, motivo })),
-    sin_telefono: [...sinTelefono],
-    rubros_sin_proveedores: rubrosSinProveedores,
+    tipo: cot.envio_tipo || "pedido",
+    telefono: meta.normalizarTelefono(proveedor?.telefono),
+    texto,
+    link: meta.linkWaMe(proveedor?.telefono, texto),
+  };
+}
+
+const ahora = () => new Date();
+
+/**
+ * Manda un mensaje (pedido o mejora) por donde se pueda y deja anotado cómo le
+ * fue. Nunca tira error.
+ * @returns {{ cotizacion_id, codigo, proveedor, resultado: "enviado"|"a_mano"|"fallo", motivo?, link?, texto? }}
+ */
+async function mandar(cot, tipo, { porMeta, porUltraMsg }) {
+  const { proveedor, subnota, notaPedido: nota } = cot;
+  const base = { cotizacion_id: cot.id, codigo: subnota?.codigo, subnota: subnota?.nombre, proveedor: proveedor?.nombre || "" };
+  const anotar = (datos) => cot.update({ envio_tipo: tipo, envio_fecha: ahora(), envio_mensaje_id: null, envio_motivo: null, ...datos });
+  const paraMano = () => linkAMano(cot, { nota, subnota, items: subnota?.items || [] });
+  const fallo = async (motivo) => {
+    await anotar({ envio_estado: "fallo", envio_motivo: motivo, envio_via: null });
+    return { ...base, resultado: "fallo", motivo, ...paraMano() };
+  };
+
+  if (!String(proveedor?.telefono || "").trim()) return fallo("El proveedor no tiene teléfono cargado.");
+  const tel = meta.normalizarTelefono(proveedor.telefono);
+  if (!tel) return fallo(`El teléfono cargado (${proveedor.telefono}) no parece un número de WhatsApp.`);
+
+  const plantilla = tipo === "mejora" ? "recotizacion" : "pedido";
+  const faltan = meta.faltaParaPlantilla(plantilla);
+  try {
+    if (!faltan.length) {
+      const r = await porMeta(tel);
+      if (!r.ok) return fallo(r.motivo);
+      await anotar({ envio_estado: "enviado", envio_via: "meta", envio_mensaje_id: r.id });
+      return { ...base, resultado: "enviado", via: "meta" };
+    }
+    if (ultraMsgConfigurado()) {
+      const r = await porUltraMsg(tel);
+      if (!r.ok) return fallo(`UltraMsg: ${String(r.message || "no se pudo mandar").slice(0, 160)}`);
+      await anotar({ envio_estado: "enviado", envio_via: "ultramsg" });
+      return { ...base, resultado: "enviado", via: "ultramsg" };
+    }
+  } catch (err) {
+    console.error(`⛔ Envío a ${proveedor?.nombre}:`, err.message);
+    return fallo(meta.motivoMeta(err));
+  }
+  const motivo = meta.metaConfigurado()
+    ? `Falta configurar ${faltan.join(", ")} en el servidor: mandalo a mano.`
+    : "El WhatsApp del servidor no está configurado: mandalo a mano con el link.";
+  await anotar({ envio_estado: "para_mandar_a_mano", envio_motivo: motivo, envio_via: null });
+  return { ...base, resultado: "a_mano", motivo, ...paraMano() };
+}
+
+/** Manda el pedido de cotización de una cotización (cargada con cargarCotizacion). */
+export function mandarPedido(cot) {
+  const { proveedor, subnota, notaPedido: nota } = cot;
+  const nombre = nombreDelPdf(subnota);
+  return mandar(cot, "pedido", {
+    porMeta: async (tel) => {
+      const pdf = await pdfDelPedido(cot);
+      const id = await meta.subirMedia(pdf, "application/pdf", nombre);
+      return meta.enviarPlantilla(tel, meta.configMeta().plantillaPedido, {
+        datos: [proveedor.nombre, empresa.nombre, subnota.codigo, nota?.obra?.nombre || "-"],
+        documento: { id, nombre },
+      });
+    },
+    porUltraMsg: async (tel) => {
+      const pdf = await pdfDelPedido(cot);
+      const texto = await sendWhatsApp(tel, textoDelPedido({ nota, subnota, items: subnota.items, proveedor }));
+      if (!texto.ok) return texto;
+      return sendWhatsAppDocument(tel, pdf.toString("base64"), nombre, "");
+    },
+  });
+}
+
+/** Manda el pedido de mejora de precio (el texto ya quedó en el historial). */
+export function mandarMejora(cot, texto) {
+  const { proveedor, subnota } = cot;
+  return mandar(cot, "mejora", {
+    porMeta: (tel) => meta.enviarPlantilla(tel, meta.configMeta().plantillaRecotizacion, {
+      datos: [proveedor.nombre, empresa.nombre, subnota.codigo, texto],
+    }),
+    porUltraMsg: (tel) => sendWhatsApp(tel, texto),
+  });
+}
+
+/** Manda varios, uno por uno: el que falla no corta a los demás. */
+export async function mandarPedidos(cots) {
+  const resultados = [];
+  for (const c of cots) resultados.push(await mandarPedido(c));
+  return agrupar(resultados);
+}
+
+export function agrupar(resultados) {
+  return {
+    enviados: resultados.filter((r) => r.resultado === "enviado"),
+    a_mano: resultados.filter((r) => r.resultado === "a_mano"),
+    fallidos: resultados.filter((r) => r.resultado === "fallo"),
   };
 }
 
 /** El resumen del envío en una o dos frases, para la pantalla. */
-export function textoDelPedido(p) {
+export function textoDeEnvios(p) {
+  const nombres = (l) => l.map((r) => `${r.proveedor} (${r.codigo})`).join(", ");
   const partes = [];
-  if (p.enviados.length) partes.push(`Pedido de cotización enviado a ${p.enviados.length} proveedor(es): ${p.enviados.join(", ")}.`);
-  if (p.fallidos.length) {
-    partes.push(`No salió a ${p.fallidos.map((f) => `${f.proveedor} (${f.motivo})`).join("; ")}: se puede reenviar desde la nota.`);
-  }
-  if (p.sin_telefono.length) partes.push(`Sin teléfono, no se les mandó: ${p.sin_telefono.join(", ")}.`);
-  if (p.rubros_sin_proveedores.length) partes.push(`Rubros sin proveedores cargados: ${p.rubros_sin_proveedores.join(", ")}.`);
+  if (p.enviados.length) partes.push(`Salió por WhatsApp a ${p.enviados.length}: ${nombres(p.enviados)}.`);
+  if (p.a_mano.length) partes.push(`${p.a_mano[0].motivo.replace(/[.:]?\s*mandalo a mano.*$/i, "")}. Para mandar a mano (${p.a_mano.length}): ${nombres(p.a_mano)}.`);
+  if (p.fallidos.length) partes.push(`No salió a ${p.fallidos.map((r) => `${r.proveedor} (${r.codigo}: ${String(r.motivo).replace(/\.$/, "")})`).join("; ")}. Se puede reenviar o mandar a mano.`);
   if (!partes.length) partes.push("No había a quién mandarle el pedido.");
   return partes.join(" ");
+}
+
+/** El texto sugerido para pedir que mejore el precio, sin nombrar al otro proveedor. */
+export function textoMejoraSugerido({ proveedor, subnota, mejorTotal }) {
+  const plata = (n) => `$${Number(n).toLocaleString("es-AR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return (
+    `Hola ${proveedor?.nombre || ""}, por el pedido ${subnota.codigo} (${subnota.nombre}) ` +
+    (mejorTotal ? `tenemos una oferta de ${plata(mejorTotal)} en total (con IVA). ` : "tenemos otras ofertas. ") +
+    `¿Podés mejorar tu precio? Gracias.`
+  ).replace(/\s+/g, " ").trim();
 }

@@ -14,8 +14,9 @@ services:
   #  SISTEMA DE COMPRAS — MDF
   #
   #  Aparte del Sistema de Costos desde el 29/11/2026: su propia base, su
-  #  propia página, sus propios usuarios (jefe de obra, control de gestión y
-  #  compras), sus propias obras y sus propios proveedores: no comparte datos
+  #  propia página, sus propios usuarios (jefe de obra y compras; control
+  #  de gestión ya no interviene desde el 02/12/2026), sus propias obras y
+  #  sus propios proveedores: no comparte datos
   #  con Costos. Ver docs/compras-aparte.md.
   #
   #  UN solo servicio: el servidor sirve también la página (compras-frontend se
@@ -89,12 +90,38 @@ services:
       - key: ANTHROPIC_API_KEY
         sync: false
 
+      # WhatsApp por la API oficial de Meta (circuito del 02/12/2026; el paso a
+      # paso, en CLAUDE.md). Sin cargarlas no falla: los pedidos quedan "para
+      # mandar a mano" con el link de WhatsApp. Cada empresa con su propio
+      # número: las respuestas de los proveedores llegan al webhook de ese número.
+      - key: WHATSAPP_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_PLANTILLA_PEDIDO
+        sync: false
+      - key: WHATSAPP_PLANTILLA_RECOTIZACION
+        sync: false
+      - key: WHATSAPP_VERIFY_TOKEN
+        sync: false
+      # Sin el secreto de la app, en producción el webhook de Meta queda cerrado.
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_PLANTILLA_IDIOMA
+        value: es_AR
+      # Los avisos internos a Compras (opcional).
+      - key: WHATSAPP_COMPRAS
+        sync: false
+      - key: EMAIL_COMPRAS
+        sync: false
+
   # ═══════════════════════════════════════════════════════════════════════
   #  SISTEMA DE COMPRAS — FALUBE
   #
   #  Aparte del Sistema de Costos desde el 29/11/2026: su propia base, su
-  #  propia página, sus propios usuarios (jefe de obra, control de gestión y
-  #  compras), sus propias obras y sus propios proveedores: no comparte datos
+  #  propia página, sus propios usuarios (jefe de obra y compras; control
+  #  de gestión ya no interviene desde el 02/12/2026), sus propias obras y
+  #  sus propios proveedores: no comparte datos
   #  con Costos. Ver docs/compras-aparte.md.
   #
   #  UN solo servicio: el servidor sirve también la página (compras-frontend se
@@ -178,4 +205,29 @@ services:
       - key: SMTP_PASS
         sync: false
       - key: ANTHROPIC_API_KEY
+        sync: false
+
+      # WhatsApp por la API oficial de Meta (circuito del 02/12/2026; el paso a
+      # paso, en CLAUDE.md). Sin cargarlas no falla: los pedidos quedan "para
+      # mandar a mano" con el link de WhatsApp. Cada empresa con su propio
+      # número: las respuestas de los proveedores llegan al webhook de ese número.
+      - key: WHATSAPP_TOKEN
+        sync: false
+      - key: WHATSAPP_PHONE_NUMBER_ID
+        sync: false
+      - key: WHATSAPP_PLANTILLA_PEDIDO
+        sync: false
+      - key: WHATSAPP_PLANTILLA_RECOTIZACION
+        sync: false
+      - key: WHATSAPP_VERIFY_TOKEN
+        sync: false
+      # Sin el secreto de la app, en producción el webhook de Meta queda cerrado.
+      - key: WHATSAPP_APP_SECRET
+        sync: false
+      - key: WHATSAPP_PLANTILLA_IDIOMA
+        value: es_AR
+      # Los avisos internos a Compras (opcional).
+      - key: WHATSAPP_COMPRAS
+        sync: false
+      - key: EMAIL_COMPRAS
         sync: false

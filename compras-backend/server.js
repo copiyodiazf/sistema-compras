@@ -4,7 +4,7 @@
 // cuadros comparativos, proveedores, rubros de materiales y glosario) vivía
 // dentro del Sistema de Costos, con la misma base y los mismos usuarios. José
 // pidió separarlo del todo (29/11/2026): las contadoras y los socios trabajan
-// en Costos; jefe de obra, control de gestión y compras, acá. Cada sistema con
+// en Costos; jefe de obra y compras, acá. Cada sistema con
 // su base, su servidor, su página y sus usuarios, y nadie cruza.
 //
 // Totalmente aparte de Costos (pedido de José, 30/11/2026): sus propias obras
@@ -31,6 +31,7 @@ import { sequelize } from "./database.js";
 import { migrator } from "./umzug.js";
 import { avisarEnConsola, puedeEscribirDatos } from "./utils/guardaEsquema.js";
 import { empresa } from "./config/empresa.js";
+import { metaConfigurado, faltaParaPlantilla } from "./utils/whatsappMeta.js";
 
 // Modelos
 import "./models/Usuario.js";
@@ -41,9 +42,9 @@ import "./models/ProveedorRubro.js";
 import "./models/ItemGlosario.js";
 import "./models/NotaPedido.js";
 import "./models/NotaPedidoItem.js";
+import "./models/Subnota.js";
 import "./models/Cotizacion.js";
 import "./models/CotizacionItem.js";
-import "./models/Adjudicacion.js";
 import "./models/Associations.js";
 
 // Rutas
@@ -106,7 +107,12 @@ app.use(
   })
 );
 
-app.use(express.json());
+// El cuerpo tal cual llegó, solo para los webhooks de WhatsApp: Meta firma esos
+// bytes (X-Hub-Signature-256) y la firma no se puede verificar con el JSON ya
+// leído.
+app.use(express.json({
+  verify: (req, res, buf) => { if (String(req.originalUrl || "").startsWith("/api/whatsapp/")) req.rawBody = buf; },
+}));
 
 // Rate limit global de la API (freno anti-abuso; el login tiene además su propio límite).
 const apiLimiter = rateLimit({
@@ -186,8 +192,18 @@ console.log(`🔍 ${empresa.sistema}`);
 console.log("   NODE_ENV:", process.env.NODE_ENV || "(no definido)");
 console.log("   DB_HOST:", process.env.DB_HOST || "(no definido)", "· DB_NAME:", process.env.DB_NAME || "(no definido)");
 console.log("   JWT_SECRET:", process.env.JWT_SECRET ? "✅ definido" : "❌ NO definido");
+{
+  // El WhatsApp de Meta (utils/whatsappMeta.js). Sin configurar no falla: los
+  // pedidos quedan "para mandar a mano" con el link de WhatsApp.
+  const faltan = faltaParaPlantilla("pedido");
+  console.log("   WHATSAPP (Meta):", !faltan.length ? "✅ configurado" : metaConfigurado() ? `⚠️  falta ${faltan.join(", ")}` : "(no configurado: los pedidos se mandan a mano)");
+  if (metaConfigurado()) {
+    console.log("   WHATSAPP_APP_SECRET:", process.env.WHATSAPP_APP_SECRET ? "✅ definido" : "❌ NO definido (en producción el webhook de Meta queda cerrado)");
+    console.log("   WHATSAPP_VERIFY_TOKEN:", process.env.WHATSAPP_VERIFY_TOKEN ? "✅ definido" : "❌ NO definido (Meta no puede verificar el webhook)");
+  }
+}
 console.log("   ULTRAMSG:", process.env.ULTRAMSG_INSTANCE && process.env.ULTRAMSG_TOKEN ? "✅ configurado" : "(no configurado)");
-console.log("   ULTRAMSG_WEBHOOK_TOKEN:", process.env.ULTRAMSG_WEBHOOK_TOKEN ? "✅ definido" : "❌ NO definido (el webhook queda cerrado)");
+console.log("   IA (presupuestos):", process.env.ANTHROPIC_API_KEY ? "✅ configurada" : "(no configurada: se cargan a mano)");
 console.log("   SMTP_HOST:", process.env.SMTP_HOST || "(no definido)");
 
 if (!process.env.JWT_SECRET) {

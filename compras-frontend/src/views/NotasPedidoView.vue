@@ -25,10 +25,7 @@
           <label>Estado</label>
           <select v-model="filtroEstado" @change="onFiltro">
             <option value="">Todos</option>
-            <option v-if="!authStore.isControlGestion" value="borrador">Borrador</option>
-            <option value="pendiente_gestion">Pendiente Gestión</option>
-            <option value="aprobada">Aprobada</option>
-            <option value="rechazada">Rechazada</option>
+            <option v-for="(e, k) in ESTADOS_NOTA" :key="k" :value="k">{{ e.texto }}</option>
           </select>
         </div>
         <div style="display:flex; align-items:flex-end;">
@@ -53,23 +50,17 @@
             <td><strong>{{ n.numero }}</strong></td>
             <td>{{ formatFecha(n.fecha) }}</td>
             <td v-if="!obraId">{{ n.obra?.nombre || '—' }}</td>
-            <td><span :class="['badge', estadoClass(n.estado)]">{{ estadoLabel(n.estado) }}</span></td>
+            <td><span :class="['badge', estadoNota(n.estado).clase]">{{ estadoNota(n.estado).texto }}</span></td>
             <td>{{ n.creadoPor?.nombre || '—' }}</td>
             <td>{{ n.items?.length ?? '—' }}</td>
             <td style="display:flex; gap:6px; flex-wrap:wrap;">
-              <!-- control_gestion: botón único "Revisar / Aprobar" que va al detalle donde está el botón Aprobar -->
-              <template v-if="authStore.isControlGestion">
-                <button class="btn-sm btn-edit" @click="irDetalle(n.id)">
-                  {{ n.estado === 'pendiente_gestion' ? '✓ Revisar / Aprobar' : 'Ver' }}
-                </button>
-              </template>
-              <!-- otros roles: Ver + Editar cuando corresponda -->
-              <template v-else>
-                <button class="btn-sm btn-edit" @click="irDetalle(n.id)">Ver</button>
-                <button v-if="puedeEditar(n)" class="btn-sm" style="background:var(--color-blue); color:#fff;" @click="irEditar(n.id)">
-                  Editar
-                </button>
-              </template>
+              <!-- Compras: una nota recién llegada se revisa y autoriza desde el detalle. -->
+              <button class="btn-sm btn-edit" @click="irDetalle(n.id)">
+                {{ n.estado === 'enviada' && authStore.canAutorizar ? '✓ Revisar / Autorizar' : 'Ver' }}
+              </button>
+              <button v-if="puedeEditar(n)" class="btn-sm" style="background:var(--color-blue); color:#fff;" @click="irEditar(n.id)">
+                Editar
+              </button>
             </td>
           </tr>
         </tbody>
@@ -93,23 +84,22 @@
 import api from "../config/axios.Config.js";
 import { useToast } from "vue-toastification";
 import { useAuthStore } from "../stores/authStore.js";
+import { ESTADOS_NOTA, estadoNota } from "../utils/estados.js";
 
 export default {
   name: "NotasPedidoView",
   props: ["obraId"],
   setup() {
-    return { toast: useToast(), authStore: useAuthStore() };
+    return { toast: useToast(), authStore: useAuthStore(), ESTADOS_NOTA };
   },
   data() {
-    const auth = useAuthStore();
     return {
       notas: [],
       obras: [],
       obraNombre: "",
       loading: false,
       filtroObra: "",
-      // control_gestion ve pendientes en la vista global; en vista de obra específica ve todas
-      filtroEstado: auth.isControlGestion && !this.obraId ? "pendiente_gestion" : "",
+      filtroEstado: "",
       busqueda: "",
       pagina: 1,
       porPagina: 20,
@@ -121,7 +111,6 @@ export default {
       this.busqueda = "";
       // Al navegar a una obra específica, mostrar todas las notas (sin filtro de estado)
       // para que se vea el historial completo con sus badges de estado.
-      // El filtro pendiente_gestion se mantiene solo en la vista global.
       if (newId) {
         this.filtroEstado = "";
       }
@@ -154,18 +143,10 @@ export default {
       const d = new Date(f + "T00:00:00");
       return `${String(d.getDate()).padStart(2,"0")}/${String(d.getMonth()+1).padStart(2,"0")}/${d.getFullYear()}`;
     },
-    estadoClass(estado) {
-      const map = { borrador: "badge-gray", pendiente_gestion: "badge-yellow", aprobada: "badge-green", rechazada: "badge-red" };
-      return map[estado] || "badge-gray";
-    },
-    estadoLabel(estado) {
-      const map = { borrador: "Borrador", pendiente_gestion: "Pend. Gestión", aprobada: "Aprobada", rechazada: "Rechazada" };
-      return map[estado] || estado;
-    },
+    estadoNota,
+    // El jefe de obra la corrige mientras es suya: en borrador o devuelta por Compras.
     puedeEditar(nota) {
-      if (this.authStore.canApproveNota && nota.estado === "pendiente_gestion") return true;
-      if (this.authStore.canCreateNota && nota.estado === "borrador") return true;
-      return false;
+      return this.authStore.canCreateNota && ["borrador", "rechazada"].includes(nota.estado);
     },
     async cargarObras() {
       try {

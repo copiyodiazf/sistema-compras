@@ -1,5 +1,5 @@
-// La solicitud de cotización que se le manda a cada proveedor de un rubro
-// cuando se aprueba una nota de pedido (por correo y por WhatsApp). Es un papel
+// El pedido de cotización que se le manda a cada proveedor de una subnota
+// cuando Compras autoriza la nota (por WhatsApp, o a mano). Es un papel
 // que sale de la empresa: lleva su logo, su razón social y sus colores
 // (utils/marcaPapeles.js). Antes decía "MDF Obras Civiles" escrito a mano, así
 // que la de Falube salía con el nombre de la otra empresa.
@@ -21,28 +21,35 @@ const fmtCantidad = (c) => {
 };
 
 /**
- * Genera un PDF (Buffer) con la solicitud de cotización para un rubro.
+ * Genera un PDF (Buffer) con el pedido de cotización de una subnota. Lleva el
+ * código de la subnota (NP-2026-0012-2) bien a la vista: es lo que permite saber
+ * a qué pedido contesta un proveedor que tiene varios abiertos.
+ * @param nota     con su obra
+ * @param subnota  { codigo, nombre }
+ * @param items    los renglones de la subnota
  * @returns {Promise<Buffer>}
  */
-export function generarPdfSolicitud(nota, rubroNombre, items) {
+export function generarPdfSolicitud(nota, subnota, items) {
+  const codigo = subnota?.codigo || nota.numero || "";
+  const rubroNombre = subnota?.nombre || "";
   return new Promise((resolve, reject) => {
     const M = marca, X0 = 36, ANCHO = 523, LIMITE = 770;
     const titulo = "Solicitud de cotización";
     const doc = new PDFDocument({ size: "A4", margins: { top: 36, bottom: 40, left: X0, right: X0 }, bufferPages: true,
-      info: { Title: `${titulo} — Nota de pedido N° ${nota.numero ?? ""} — ${empresa.nombre}`, Author: empresa.razonSocial } });
+      info: { Title: `${titulo} — Pedido ${codigo} — ${empresa.nombre}`, Author: empresa.razonSocial } });
     const chunks = [];
     doc.on("data", (c) => chunks.push(c));
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
 
-    let y = encabezadoPdf(doc, { titulo, bajada: `Nota de pedido N° ${nota.numero ?? ""}  ·  ${rubroNombre || ""}`, x: X0, ancho: ANCHO });
+    let y = encabezadoPdf(doc, { titulo, bajada: `Pedido ${codigo}  ·  ${rubroNombre}`, x: X0, ancho: ANCHO });
 
-    // ── Los datos de la nota, en recuadros ──
+    // ── Los datos del pedido, en recuadros ──
     const datos = [
-      { et: "NOTA DE PEDIDO", v: `N° ${nota.numero ?? ""}`, w: 104 },
-      { et: "OBRA", v: nota.obra?.nombre || "—", w: 196 },
-      { et: "FECHA", v: fmtFecha(nota.fecha) || "—", w: 86 },
-      { et: "RUBRO", v: rubroNombre || "—", w: ANCHO - 104 - 196 - 86 - 24 },
+      { et: "PEDIDO", v: codigo || "—", w: 130 },
+      { et: "OBRA", v: nota.obra?.nombre || "—", w: 180 },
+      { et: "FECHA", v: fmtFecha(nota.fecha) || "—", w: 76 },
+      { et: "DETALLE", v: rubroNombre || "—", w: ANCHO - 130 - 180 - 76 - 24 },
     ];
     const hD = 50;
     let xx = X0;
@@ -56,7 +63,11 @@ export function generarPdfSolicitud(nota, rubroNombre, items) {
     y += hD + 18;
 
     doc.font("Helvetica").fontSize(10.5).fillColor(M.texto)
-      .text("Estimado proveedor: le solicitamos cotización para los siguientes ítems.", X0, y, { width: ANCHO });
+      .text("Estimado proveedor: le solicitamos cotización para los siguientes ítems. Por favor indique también " +
+        "forma de pago, plazo de entrega, si incluye flete y si los precios incluyen IVA.", X0, y, { width: ANCHO });
+    y += 30;
+    doc.font("Helvetica-Bold").fontSize(10.5).fillColor(M.acento)
+      .text(`Al contestar, mencione el código del pedido: ${codigo}`, X0, y, { width: ANCHO });
     y += 22;
 
     // ── Los ítems ──
@@ -81,7 +92,7 @@ export function generarPdfSolicitud(nota, rubroNombre, items) {
       if (y + alto > LIMITE) {
         doc.addPage();
         y = 36;
-        doc.font("Helvetica-Bold").fontSize(9).fillColor(M.acento).text(`${titulo} · Nota de pedido N° ${nota.numero ?? ""} (continúa)`, X0, y, { width: ANCHO });
+        doc.font("Helvetica-Bold").fontSize(9).fillColor(M.acento).text(`${titulo} · Pedido ${codigo} (continúa)`, X0, y, { width: ANCHO });
         y += 16;
         cabecera();
       }
@@ -105,7 +116,7 @@ export function generarPdfSolicitud(nota, rubroNombre, items) {
     y += 18;
     doc.font("Helvetica-Bold").fontSize(10.5).fillColor(M.acento).text(empresa.razonSocial, X0, y, { width: ANCHO });
 
-    piesPdf(doc, `${empresa.razonSocial}  ·  ${titulo}  ·  Nota de pedido N° ${nota.numero ?? ""}`, { x: X0, ancho: ANCHO });
+    piesPdf(doc, `${empresa.razonSocial}  ·  ${titulo}  ·  Pedido ${codigo}`, { x: X0, ancho: ANCHO });
     doc.end();
   });
 }

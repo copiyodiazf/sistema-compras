@@ -5,158 +5,110 @@
     </div>
 
     <template v-else-if="nota">
-      <!-- Info de la nota -->
+      <!-- La nota -->
       <div class="card hoja-nota" style="margin-bottom:16px;">
         <EncabezadoImpreso :titulo="`Nota de pedido N° ${nota.numero}`">
-          <div><span>Estado</span> {{ estadoLabel(nota.estado) }}</div>
+          <div><span>Estado</span> {{ estado.texto }}</div>
         </EncabezadoImpreso>
-        <div class="card-title no-print" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div class="card-title no-print cabeza">
           <span>📋 Nota de Pedido N° {{ nota.numero }}</span>
-          <span :class="['badge', estadoClass(nota.estado)]" style="font-size:0.95rem; padding:6px 16px;">
-            {{ estadoLabel(nota.estado) }}
-          </span>
+          <span :class="['badge', estado.clase]" style="font-size:0.95rem; padding:6px 16px;">{{ estado.texto }}</span>
         </div>
 
-        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:16px; margin-bottom:20px;">
-          <div class="info-field">
-            <span class="info-label">Obra</span>
-            <span class="info-value">{{ nota.obra?.nombre || '—' }}</span>
-          </div>
-          <div class="info-field">
-            <span class="info-label">Fecha</span>
-            <span class="info-value">{{ formatFecha(nota.fecha) }}</span>
-          </div>
-          <div class="info-field">
-            <span class="info-label">Creado por</span>
-            <span class="info-value">{{ nota.creadoPor?.nombre || '—' }}</span>
-          </div>
-          <div class="info-field" v-if="nota.notas_gestion">
-            <span class="info-label">Notas de Gestión</span>
-            <span class="info-value">{{ nota.notas_gestion }}</span>
-          </div>
-          <div class="info-field" v-if="nota.estado === 'rechazada' && nota.motivo_rechazo">
-            <span class="info-label" style="color:var(--color-red);">Motivo de rechazo</span>
-            <span class="info-value">{{ nota.motivo_rechazo }}</span>
-          </div>
+        <!-- Devuelta: el jefe ve por qué, bien a la vista. -->
+        <div v-if="nota.estado === 'rechazada'" class="devuelta">
+          <strong><i class="fas fa-rotate-left"></i> Compras te la devolvió:</strong>
+          <p>{{ nota.motivo_rechazo || "Sin motivo escrito." }}</p>
+          <small v-if="authStore.canCreateNota">Corregila con "Editar" y volvé a mandarla a Compras.</small>
         </div>
 
-        <!-- Ítems -->
+        <div class="datos">
+          <div class="info-field"><span class="info-label">Obra</span><span class="info-value">{{ nota.obra?.nombre || '—' }}</span></div>
+          <div class="info-field"><span class="info-label">Fecha</span><span class="info-value">{{ fecha(nota.fecha) }}</span></div>
+          <div class="info-field"><span class="info-label">Pidió</span><span class="info-value">{{ nota.creadoPor?.nombre || '—' }}</span></div>
+          <div class="info-field" v-if="nota.notas_gestion"><span class="info-label">Notas de gestión (circuito anterior)</span><span class="info-value">{{ nota.notas_gestion }}</span></div>
+        </div>
+
         <table class="tabla-gastos">
-          <thead>
-            <tr>
-              <th>Rubro</th>
-              <th>Descripción</th>
-              <th>Cantidad</th>
-              <th>Unidad</th>
-              <th>Observaciones</th>
-            </tr>
-          </thead>
+          <thead><tr><th>Rubro</th><th>Descripción</th><th>Cantidad</th><th>Unidad</th><th>Observaciones</th></tr></thead>
           <tbody>
             <tr v-for="item in nota.items" :key="item.id">
               <td><span class="badge badge-gray">{{ item.rubro?.nombre || '—' }}</span></td>
               <td>{{ item.descripcion }}</td>
-              <td>{{ formatCantidad(item.cantidad) }}</td>
+              <td>{{ cantidad(item.cantidad) }}</td>
               <td>{{ item.unidad }}</td>
               <td>{{ item.observaciones || '—' }}</td>
             </tr>
           </tbody>
         </table>
 
-        <!-- Solo en el papel: quién la pidió y quién la aprueba. -->
+        <!-- Solo en el papel: quién la pidió y quién la autoriza. -->
         <div class="firmas solo-papel">
           <div>Solicitó: {{ nota.creadoPor?.nombre || '' }}</div>
-          <div>Aprobó (Control de gestión)</div>
+          <div>Autorizó (Compras)</div>
         </div>
       </div>
 
-      <!-- Stepper de estado -->
+      <!-- Por dónde va -->
       <div class="card no-print" style="padding:16px; margin-bottom:16px;">
         <div class="stepper">
-          <div class="step">
-            <div :class="['step-dot', stepClass('borrador')]">1</div>
-            <div class="step-label">Borrador</div>
-          </div>
-          <div class="step-line"></div>
-          <div class="step">
-            <div :class="['step-dot', stepClass('pendiente_gestion')]">2</div>
-            <div class="step-label">Pend. Gestión</div>
-          </div>
-          <div class="step-line"></div>
-          <div class="step">
-            <div :class="['step-dot', stepClass('aprobada')]">3</div>
-            <div class="step-label">Aprobada</div>
-          </div>
-          <div class="step-line"></div>
-          <div class="step">
-            <div :class="['step-dot', nota.estado === 'rechazada' ? 'step-rechazada' : stepClass('cotizaciones')]">4</div>
-            <div class="step-label">{{ nota.estado === 'rechazada' ? 'Rechazada' : 'Cotizaciones' }}</div>
+          <template v-for="(p, k) in pasos" :key="p.estado">
+            <div v-if="k" class="step-line"></div>
+            <div class="step">
+              <div :class="['step-dot', claseDePaso(k)]">{{ k + 1 }}</div>
+              <div class="step-label">{{ p.texto }}</div>
+            </div>
+          </template>
+        </div>
+      </div>
+
+      <!-- Compras, con la nota recién llegada: la vista previa de subnotas. -->
+      <VistaPreviaSubnotas
+        v-if="nota.estado === 'enviada' && authStore.canAutorizar && datosSub"
+        class="no-print" style="margin-bottom:16px;"
+        :nota-id="notaId" :subnotas="datosSub.subnotas" :sin-subnota="datosSub.sin_subnota" :proveedores="proveedores"
+        @cambio="cargarSubnotas" @devuelta="cargarTodo" @autorizada="alAutorizar" />
+
+      <!-- En cotización o cerrada (o en Compras, para los demás): cada subnota y cómo va. -->
+      <div v-else-if="datosSub?.subnotas?.length" class="card no-print" style="margin-bottom:16px;">
+        <div class="card-title">Subnotas</div>
+        <p v-if="nota.estado === 'enviada'" class="ayuda">La nota está en Compras: la están revisando para pedir los precios.</p>
+        <div class="subnotas">
+          <div v-for="s in datosSub.subnotas" :key="s.id" class="sub">
+            <div class="sub-titulo"><span class="codigo">{{ s.codigo }}</span> {{ s.nombre }}</div>
+            <div class="sub-dato">{{ s.items.length }} material(es) · {{ s.proveedores.length }} proveedor(es) · {{ contestaron(s) }} contestaron</div>
+            <div class="sub-dato">
+              <span v-if="adjudicadoA(s)" class="badge badge-green">Adjudicada a {{ adjudicadoA(s) }}</span>
+              <span v-else-if="nota.estado !== 'enviada'" class="badge badge-yellow">Cotizando</span>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- Botones de acción -->
+      <!-- Botones -->
       <div class="card no-print" style="padding:16px;">
-        <div style="display:flex; gap:10px; flex-wrap:wrap;">
-          <button v-if="puedeEditar" class="btn-action btn-info" @click="irEditar">
+        <div class="botones">
+          <button v-if="puedeEditar" class="btn-action btn-info" @click="irA('EditarNotaPedido')">
             <i class="fas fa-edit"></i> Editar
           </button>
           <button v-if="puedeEnviar" class="btn-action btn-notas" @click="enviar" :disabled="loadingAction">
-            <i class="fas fa-paper-plane"></i> Enviar a Gestión
+            <i class="fas fa-paper-plane"></i> Enviar a Compras
           </button>
-          <button v-if="puedeAprobar" class="btn-action btn-create-obra" @click="aprobar" :disabled="loadingAction">
-            <i class="fas fa-check-circle"></i> Aprobar
+          <button v-if="enCotizacion && authStore.canEnterCotizaciones" class="btn-action btn-proveedores" @click="irA('PedidosNota')">
+            <i class="fab fa-whatsapp"></i> Pedidos a proveedores
           </button>
-          <button v-if="puedeRechazar" class="btn-action btn-delete" @click="mostrarModalRechazo = true" :disabled="loadingAction">
-            <i class="fas fa-times-circle"></i> Rechazar
+          <button v-if="enCotizacion && authStore.canVerCuadros" class="btn-action btn-admin" @click="irA('CuadroComparativo')">
+            <i class="fas fa-table"></i> Cuadros comparativos
           </button>
-          <button v-if="puedeCotizar" class="btn-action btn-proveedores" @click="irCotizar">
-            <i class="fas fa-dollar-sign"></i> Cargar Cotizaciones
+          <button class="btn-action btn-info" @click="imprimirPDF">
+            <i class="fas fa-print"></i> Imprimir
           </button>
-          <!-- Si el WhatsApp falló al aprobar, el proveedor perdió el mensaje o
-               se cargó un proveedor nuevo en el rubro. -->
-          <button v-if="puedeCotizar" class="btn-action btn-notas" @click="reenviarPedido" :disabled="loadingAction">
-            <i class="fab fa-whatsapp"></i> Reenviar pedido de cotización
-          </button>
-          <button v-if="puedeVerComparativo" class="btn-action btn-admin" @click="irComparativo">
-            <i class="fas fa-table"></i> Cuadro Comparativo
-          </button>
-          <button v-if="authStore.canApproveNota || authStore.canModify" class="btn-action btn-info" @click="imprimirPDF">
-            <i class="fas fa-print"></i> Imprimir PDF
-          </button>
-          <button class="btn-action" style="background:#6b7280;" @click="irVolver">
-            ← Volver
-          </button>
-        </div>
-
-        <!-- Campo notas_gestion para aprobación -->
-        <div v-if="puedeAprobar" class="form-group" style="margin-top:16px;">
-          <label>Notas de Gestión (opcional)</label>
-          <textarea v-model="notasGestion" rows="3" placeholder="Observaciones al aprobar..."></textarea>
+          <button class="btn-action gris" @click="irVolver">← Volver</button>
         </div>
       </div>
 
-      <!-- Modal rechazo -->
-      <div v-if="mostrarModalRechazo" class="modal-backdrop" @click.self="mostrarModalRechazo = false">
-        <div class="modal-box" style="max-width:440px;">
-          <div class="modal-header">
-            <span>Rechazar Nota de Pedido</span>
-            <button class="modal-close" @click="mostrarModalRechazo = false">✕</button>
-          </div>
-          <div class="modal-body">
-            <div class="form-group">
-              <label>Motivo del rechazo</label>
-              <textarea v-model="motivoRechazo" rows="4" placeholder="Indicá el motivo del rechazo..."></textarea>
-            </div>
-            <div style="display:flex; gap:10px; margin-top:12px;">
-              <button class="btn-action btn-delete" @click="rechazar" :disabled="loadingAction" style="flex:1;">
-                <span v-if="loadingAction"><i class="fas fa-spinner fa-spin"></i></span>
-                <span v-else>Confirmar rechazo</span>
-              </button>
-              <button class="btn-action" style="background:#6b7280;" @click="mostrarModalRechazo = false">Cancelar</button>
-            </div>
-          </div>
-        </div>
-      </div>
+      <ResultadoEnvio v-if="resultado" :pedidos="resultado.pedidos" :mensaje="resultado.message" titulo="Nota autorizada: así salieron los pedidos"
+        @cerrar="resultado = null" @cambio="cargarSubnotas" />
     </template>
 
     <p v-else style="text-align:center; color:var(--color-text-muted); padding:40px;">
@@ -170,201 +122,133 @@ import api from "../config/axios.Config.js";
 import { useToast } from "vue-toastification";
 import { useAuthStore } from "../stores/authStore.js";
 import EncabezadoImpreso from "../components/EncabezadoImpreso.vue";
+import VistaPreviaSubnotas from "../components/VistaPreviaSubnotas.vue";
+import ResultadoEnvio from "../components/ResultadoEnvio.vue";
+import { estadoNota, fecha, cantidad, mensajeDe } from "../utils/estados.js";
+
+// Los pasos del circuito (sin Control de Gestión desde el 02/12/2026).
+const PASOS = [
+  { estado: "borrador", texto: "Borrador" },
+  { estado: "enviada", texto: "En Compras" },
+  { estado: "en_cotizacion", texto: "En cotización" },
+  { estado: "cerrada", texto: "Cerrada" },
+];
 
 export default {
   name: "NotaPedidoDetalleView",
-  components: { EncabezadoImpreso },
+  components: { EncabezadoImpreso, VistaPreviaSubnotas, ResultadoEnvio },
   props: ["notaId", "obraId"],
   setup() {
-    return { toast: useToast(), authStore: useAuthStore() };
+    return { toast: useToast(), authStore: useAuthStore(), pasos: PASOS };
   },
   data() {
-    return {
-      nota: null,
-      loading: true,
-      loadingAction: false,
-      mostrarModalRechazo: false,
-      motivoRechazo: "",
-      notasGestion: "",
-    };
+    return { nota: null, datosSub: null, proveedores: [], loading: true, loadingAction: false, resultado: null };
   },
   watch: {
-    notaId() { this.cargarNota(); },
+    notaId() { this.cargarTodo(); },
   },
   computed: {
-    puedeEnviar() { return this.nota?.estado === "borrador" && this.authStore.canCreateNota; },
-    puedeAprobar() { return this.nota?.estado === "pendiente_gestion" && this.authStore.canApproveNota; },
-    puedeRechazar() { return this.nota?.estado === "pendiente_gestion" && this.authStore.canApproveNota; },
-    puedeEditar() {
-      if (!this.nota) return false;
-      if (this.nota.estado === "borrador" && this.authStore.canCreateNota) return true;
-      if (this.nota.estado === "pendiente_gestion" && this.authStore.canApproveNota) return true;
-      return false;
-    },
-    puedeCotizar() { return this.nota?.estado === "aprobada" && this.authStore.canEnterCotizaciones; },
-    puedeVerComparativo() { return this.nota?.estado === "aprobada" && this.authStore.canAccessNotas; },
-    stepEstadoFinal() {
-      if (this.nota?.estado === "rechazada") return "step-rechazada";
-      if (this.nota?.estado === "aprobada") return "step-done";
-      return "step-pending";
-    },
+    estado() { return estadoNota(this.nota?.estado); },
+    enCotizacion() { return ["en_cotizacion", "cerrada"].includes(this.nota?.estado); },
+    // El jefe de obra la corrige y la manda mientras es suya: en borrador o devuelta.
+    puedeEnviar() { return ["borrador", "rechazada"].includes(this.nota?.estado) && this.authStore.canCreateNota; },
+    puedeEditar() { return this.puedeEnviar; },
   },
   methods: {
-    formatFecha(f) {
-      if (!f) return "—";
-      const d = new Date(f + "T00:00:00");
-      return `${String(d.getDate()).padStart(2,"0")}/${String(d.getMonth()+1).padStart(2,"0")}/${d.getFullYear()}`;
+    fecha, cantidad,
+    claseDePaso(k) {
+      const e = this.nota?.estado;
+      if (e === "rechazada") return k === 0 ? "step-done" : k === 1 ? "step-rechazada" : "step-pending";
+      const actual = PASOS.findIndex((p) => p.estado === e);
+      if (k < actual || (e === "cerrada" && k === actual)) return "step-done";
+      if (k === actual) return "step-activo";
+      return "step-pending";
     },
-    // La base devuelve "6.000" (tres decimales): leído en castellano parecen
-    // seis mil. Se muestra 6, y 2,5 si tiene decimales.
-    formatCantidad(c) {
-      const n = Number(c);
-      return c === null || c === undefined || c === "" || !Number.isFinite(n) ? (c ?? "—") : n.toLocaleString("es-AR", { maximumFractionDigits: 3 });
-    },
-    estadoClass(estado) {
-      const map = { borrador: "badge-gray", pendiente_gestion: "badge-yellow", aprobada: "badge-green", rechazada: "badge-red" };
-      return map[estado] || "badge-gray";
-    },
-    estadoLabel(estado) {
-      const map = { borrador: "Borrador", pendiente_gestion: "Pendiente de Gestión", aprobada: "Aprobada", rechazada: "Rechazada" };
-      return map[estado] || estado;
-    },
-    async cargarNota() {
+    contestaron: (s) => s.proveedores.filter((p) => ["recibida", "recotizando", "adjudicada"].includes(p.estado)).length,
+    adjudicadoA: (s) => s.proveedores.find((p) => p.adjudicada)?.nombre || null,
+    async cargarTodo() {
       this.loading = true;
       try {
         const res = await api.get(`/notas-pedido/${this.notaId}`);
         this.nota = res.data;
-        this.notasGestion = res.data.notas_gestion || "";
-      } catch { this.toast.error("Error al cargar la nota."); }
-      finally { this.loading = false; }
+        await this.cargarSubnotas();
+        if (this.nota.estado === "enviada" && this.authStore.canAutorizar && !this.proveedores.length) {
+          const { data } = await api.get("/proveedores");
+          this.proveedores = (data || []).filter((p) => p.activo);
+        }
+      } catch (err) {
+        this.nota = null;
+        this.toast.error(mensajeDe(err, "Error al cargar la nota."));
+      } finally { this.loading = false; }
+    },
+    async cargarSubnotas() {
+      if (!this.nota || ["borrador", "rechazada"].includes(this.nota.estado)) { this.datosSub = null; return; }
+      try {
+        const { data } = await api.get(`/notas-pedido/${this.notaId}/subnotas`);
+        this.datosSub = data;
+        if (data?.nota?.estado && data.nota.estado !== this.nota.estado) this.nota.estado = data.nota.estado;
+      } catch (err) {
+        this.toast.error(mensajeDe(err, "No se pudieron cargar las subnotas."));
+      }
     },
     async enviar() {
-      if (!confirm("¿Enviar esta nota a Control de Gestión?")) return;
+      if (!confirm("¿Mandar esta nota a Compras?")) return;
       this.loadingAction = true;
       try {
-        await api.put(`/notas-pedido/${this.notaId}/enviar`);
-        this.toast.success("Nota enviada a Control de Gestión. Se envió notificación por WhatsApp y email.");
-        await this.cargarNota();
+        const { data } = await api.put(`/notas-pedido/${this.notaId}/enviar`);
+        this.toast.success(data?.message || "Nota enviada a Compras.");
+        await this.cargarTodo();
       } catch (err) {
-        this.toast.error(err.response?.data?.message || "Error al enviar.");
+        this.toast.error(mensajeDe(err, "Error al enviar."));
       } finally { this.loadingAction = false; }
     },
-    async aprobar() {
-      if (!confirm("¿Aprobar esta nota de pedido? Se enviará WhatsApp a los proveedores correspondientes.")) return;
-      this.loadingAction = true;
-      try {
-        // El servidor dice a qué proveedores les llegó el pedido y a cuáles no.
-        const { data } = await api.put(`/notas-pedido/${this.notaId}/aprobar`, { notas_gestion: this.notasGestion });
-        const fallo = (data?.pedidos?.fallidos || []).length > 0;
-        this.toast[fallo ? "warning" : "success"](data?.message || "Nota aprobada.", { timeout: fallo ? 15000 : 8000 });
-        await this.cargarNota();
-      } catch (err) {
-        this.toast.error(err.response?.data?.message || "Error al aprobar.");
-      } finally { this.loadingAction = false; }
+    async alAutorizar(data) {
+      this.resultado = data;
+      await this.cargarTodo();
     },
-    async reenviarPedido() {
-      if (!confirm("¿Reenviar el pedido de cotización por WhatsApp a los proveedores que todavía no contestaron?")) return;
-      this.loadingAction = true;
-      try {
-        const { data } = await api.post(`/notas-pedido/${this.notaId}/reenviar-pedido`, {});
-        const fallo = (data?.pedidos?.fallidos || []).length > 0;
-        this.toast[fallo ? "warning" : "success"](data?.message || "Pedido reenviado.", { timeout: fallo ? 15000 : 8000 });
-      } catch (err) {
-        this.toast.error(err.response?.data?.message || "No se pudo reenviar el pedido.");
-      } finally { this.loadingAction = false; }
-    },
-    async rechazar() {
-      this.loadingAction = true;
-      try {
-        await api.put(`/notas-pedido/${this.notaId}/rechazar`, { motivo_rechazo: this.motivoRechazo });
-        this.toast.success("Nota rechazada.");
-        this.mostrarModalRechazo = false;
-        await this.cargarNota();
-      } catch (err) {
-        this.toast.error(err.response?.data?.message || "Error al rechazar.");
-      } finally { this.loadingAction = false; }
+    irA(nombre) {
+      const conObra = this.obraId ? `${nombre}Obra` : nombre;
+      this.$router.push({ name: conObra, params: { notaId: this.notaId, ...(this.obraId ? { obraId: this.obraId } : {}) } });
     },
     irVolver() {
-      if (this.obraId) {
-        this.$router.push({ name: "NotasPedidoObra", params: { obraId: this.obraId } });
-      } else {
-        this.$router.push({ name: "NotasPedido" });
-      }
-    },
-    irEditar() {
-      if (this.obraId) {
-        this.$router.push({ name: "EditarNotaPedidoObra", params: { obraId: this.obraId, notaId: this.notaId } });
-      } else {
-        this.$router.push({ name: "EditarNotaPedido", params: { notaId: this.notaId } });
-      }
-    },
-    irCotizar() {
-      if (this.obraId) {
-        this.$router.push({ name: "CotizarNotaObra", params: { obraId: this.obraId, notaId: this.notaId } });
-      } else {
-        this.$router.push({ name: "CotizarNota", params: { notaId: this.notaId } });
-      }
-    },
-    irComparativo() {
-      if (this.obraId) {
-        this.$router.push({ name: "CuadroComparativoObra", params: { obraId: this.obraId, notaId: this.notaId } });
-      } else {
-        this.$router.push({ name: "CuadroComparativo", params: { notaId: this.notaId } });
-      }
-    },
-    stepClass(estado) {
-      const orden = ["borrador", "pendiente_gestion", "aprobada"];
-      const actual = this.nota?.estado;
-      const idxActual = orden.indexOf(actual);
-      const idxEstado = orden.indexOf(estado);
-      if (actual === "rechazada" && estado === "pendiente_gestion") return "step-rechazada";
-      if (idxActual > idxEstado) return "step-done";
-      if (idxActual === idxEstado) return "step-activo";
-      return "step-pending";
+      if (this.obraId) this.$router.push({ name: "NotasPedidoObra", params: { obraId: this.obraId } });
+      else this.$router.push({ name: "NotasPedido" });
     },
     imprimirPDF() { window.print(); },
   },
-  mounted() { this.cargarNota(); },
+  mounted() { this.cargarTodo(); },
 };
 </script>
 
 <style scoped>
+.cabeza { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; }
+.devuelta { background: rgba(220, 38, 38, 0.08); border: 1px solid rgba(220, 38, 38, 0.25); color: #991b1b; border-radius: 10px; padding: 12px 14px; margin-bottom: 16px; }
+.devuelta p { margin: 6px 0; white-space: pre-wrap; color: var(--color-text); }
+.devuelta small { color: #991b1b; }
+.datos { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 16px; margin-bottom: 20px; }
 .info-field { display: flex; flex-direction: column; gap: 2px; }
 .info-label { font-size: 0.78rem; color: var(--color-text-muted); text-transform: uppercase; letter-spacing: 0.04em; font-weight: 600; }
 .info-value { font-size: 0.95rem; font-weight: 500; }
+.ayuda { font-size: 0.88rem; color: var(--color-text-muted); }
+.subnotas { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; }
+.sub { border: 1px solid var(--color-surface-2); border-radius: 10px; padding: 10px 12px; display: grid; gap: 6px; }
+.sub-titulo { font-weight: 700; }
+.sub-dato { font-size: 0.85rem; color: var(--color-text-muted); }
+.codigo { font-size: 0.75rem; font-weight: 800; color: #fff; background: var(--color-accent); border-radius: 6px; padding: 2px 7px; margin-right: 4px; }
+.botones { display: flex; gap: 10px; flex-wrap: wrap; }
+.gris { background: #6b7280; }
 
 /* Stepper */
-.stepper {
-  display: flex;
-  align-items: center;
-  gap: 0;
-}
-.step {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  flex: 1;
-}
-.step-dot {
-  width: 32px;
-  height: 32px;
-  border-radius: 50%;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 0.82rem;
-  font-weight: 700;
-  background: #e5e7eb;
-  color: #6b7280;
-  transition: all 0.3s;
-}
+.stepper { display: flex; align-items: center; gap: 0; }
+.step { display: flex; flex-direction: column; align-items: center; gap: 6px; flex: 1; }
+.step-dot { width: 32px; height: 32px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 0.82rem; font-weight: 700; background: #e5e7eb; color: #6b7280; transition: all 0.3s; }
 .step-dot.step-activo { background: var(--color-accent); color: #fff; }
 .step-dot.step-done { background: var(--color-green); color: #fff; }
 .step-dot.step-rechazada { background: var(--color-red); color: #fff; }
 .step-dot.step-pending { background: #e5e7eb; color: #9ca3af; }
 .step-label { font-size: 0.72rem; color: var(--color-text-muted); text-align: center; white-space: nowrap; }
-.step-line { flex: 1; height: 2px; background: #e5e7eb; min-width: 20px; }
+.step-line { flex: 1; height: 2px; background: #e5e7eb; min-width: 12px; }
+@media (max-width: 520px) { .step-label { white-space: normal; font-size: 0.68rem; } }
 
 /* Print: la nota sale como un papel de la empresa (EncabezadoImpreso arriba,
    la tabla con el color de la empresa y las firmas al pie), no como la pantalla. */
@@ -377,12 +261,12 @@ export default {
   .hoja-nota { box-shadow: none !important; border: none !important; padding: 0 !important; }
   .hoja-nota * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .hoja-nota th { background: var(--color-accent) !important; color: #fff !important; }
-  /* Más lugar para la descripción: si no, cada ítem ocupaba cuatro renglones y la nota tres hojas. */
   .hoja-nota table { font-size: 9.5pt; }
   .hoja-nota th, .hoja-nota td { padding: 5px 8px !important; }
   .hoja-nota td:nth-child(2) { width: 44%; }
   .hoja-nota .badge { font-size: 7pt; padding: 2px 6px; }
   .hoja-nota tbody tr:nth-child(even) td { background: rgba(var(--accent-rgb), .05); }
+  .devuelta { display: none; }
   .firmas.solo-papel { display: flex; }
 }
 </style>

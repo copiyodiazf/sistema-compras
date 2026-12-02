@@ -6,9 +6,11 @@
 // Compras necesita una cuenta de este sistema.
 //
 //   admin            da de alta a los usuarios y puede todo lo de compras
-//   jefe_obra        pide los materiales: crea las notas de pedido
-//   control_gestion  aprueba o rechaza las notas
-//   compras          cotiza con los proveedores y arma el cuadro comparativo
+//   jefe_obra        pide los materiales: crea las notas de pedido y se las manda a Compras
+//   compras          revisa las notas (subnotas y proveedores), las autoriza o las
+//                    devuelve, cotiza con los proveedores, compara y adjudica
+//   control_gestion  desde el circuito nuevo (02/12/2026) ya no interviene: la
+//                    nota va directo a Compras. El rol queda y puede mirar.
 const ROLES = {
   ADMIN: "admin",
   JEFE_OBRA: "jefe_obra",

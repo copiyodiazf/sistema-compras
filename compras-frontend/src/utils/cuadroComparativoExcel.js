@@ -20,8 +20,8 @@ export async function descargarCuadroComparativo(cuadro, adjudicados = new Set()
   const items = cuadro.cuadro || [];
   const N = 3 + provs.length * 2;
   const hoja = hojaConMarca(libro, "Cuadro comparativo", {
-    titulo: `Cuadro comparativo · Nota de pedido N° ${cuadro.numero ?? ""}`,
-    bajada: `${provs.length} ${provs.length === 1 ? "proveedor" : "proveedores"} · ${items.length} ${items.length === 1 ? "ítem" : "ítems"}`,
+    titulo: `Cuadro comparativo · Pedido ${cuadro.numero ?? ""}`,
+    bajada: `${cuadro.subtitulo ? `${cuadro.subtitulo} · ` : ""}${provs.length} ${provs.length === 1 ? "proveedor" : "proveedores"} · ${items.length} ${items.length === 1 ? "ítem" : "ítems"}`,
     columnas: [24, 44, 14, ...provs.flatMap(() => [16, 18])],
     apaisada: true,
     filaFija: FILA_INICIO + 1,
@@ -83,13 +83,30 @@ export async function descargarCuadroComparativo(cuadro, adjudicados = new Set()
   // ── El total cotizado por proveedor ──
   const tot = hoja.getRow(f);
   hoja.mergeCells(f, 1, f, 3);
-  tot.getCell(1).value = "Total cotizado";
+  tot.getCell(1).value = "Total de los renglones (sin IVA)";
   provs.forEach((_, k) => { const c = tot.getCell(5 + k * 2); c.value = Math.round(totales[k] * 100) / 100; c.numFmt = DINERO; });
   filaTotal(tot, N);
   provs.forEach((_, k) => { tot.getCell(5 + k * 2).alignment = { horizontal: "right" }; });
+
+  // ── Lo de abajo de cada proveedor (total final, forma de pago...), si viene ──
+  for (const p of cuadro.pie || []) {
+    const fila = hoja.getRow(++f);
+    hoja.mergeCells(f, 1, f, 3);
+    fila.getCell(1).value = p.titulo;
+    fila.getCell(1).font = { bold: true };
+    provs.forEach((_, k) => {
+      hoja.mergeCells(f, 4 + k * 2, f, 5 + k * 2);
+      const c = fila.getCell(4 + k * 2);
+      const v = p.valores?.[k];
+      if (p.dinero) { c.value = v === null || v === undefined || v === "" ? "—" : Number(v); if (typeof c.value === "number") c.numFmt = DINERO; }
+      else c.value = v || "—";
+      c.alignment = { horizontal: p.dinero ? "right" : "center", vertical: "middle", wrapText: true };
+    });
+    filaDato(fila, N, { suave: true });
+  }
   f += 2;
   hoja.getCell(f, 1).value = "En verde, el menor precio de cada ítem.";
   hoja.getCell(f, 1).font = { italic: true, size: 9, color: { argb: argb(marca.textoSuave) } };
 
-  await descargarLibro(libro, `Cuadro comparativo - Nota ${cuadro.numero ?? ""}.xlsx`);
+  await descargarLibro(libro, `Cuadro comparativo - ${cuadro.numero ?? ""}.xlsx`);
 }

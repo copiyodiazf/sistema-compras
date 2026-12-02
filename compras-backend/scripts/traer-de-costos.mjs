@@ -137,6 +137,13 @@ filas.cotizaciones = cotis;
 const idsCot = new Set(cotis.map((c) => Number(c.id)));
 filas.cotizacion_items = filas.cotizacion_items.filter((i) => idsCot.has(Number(i.cotizacion_id)));
 
+// Los estados de Costos son los del circuito con Control de Gestión; en
+// Compras, desde el 02/12/2026, la nota va directo a Compras: la pendiente de
+// gestión llega "enviada" (se divide en subnotas al abrirla) y la aprobada "en
+// cotización" (sin subnotas: es del circuito anterior).
+const ESTADO_NUEVO = { pendiente_gestion: "enviada", aprobada: "en_cotizacion" };
+for (const n of filas.notas_pedido) n.estado = ESTADO_NUEVO[n.estado] || n.estado;
+
 console.log("Lo que hay en Costos para traer:");
 for (const t of TABLAS) console.log(`   ${t.padEnd(20)} ${String(filas[t].length).padStart(6)}`);
 const roles = filas.usuarios.reduce((a, u) => ((a[u.activo ? u.rol : "de baja"] = (a[u.activo ? u.rol : "de baja"] || 0) + 1), a), {});

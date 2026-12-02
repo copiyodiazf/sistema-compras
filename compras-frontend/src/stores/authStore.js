@@ -6,9 +6,10 @@ import { jwtDecode } from "jwt-decode";
 //
 // Los roles (los mismos que el servidor, middlewares/authorization.js):
 //   admin            da de alta a los usuarios y puede todo lo de compras
-//   jefe_obra        crea las notas de pedido
-//   control_gestion  aprueba o rechaza las notas
-//   compras          cotiza y arma el cuadro comparativo
+//   jefe_obra        crea las notas de pedido y se las manda a Compras
+//   compras          revisa las notas, las autoriza (salen los pedidos) o las
+//                    devuelve, cotiza, compara y adjudica
+//   control_gestion  desde el circuito nuevo (02/12/2026) no interviene: mira
 
 function readTokenFromStorage() {
   const token = localStorage.getItem("token");
@@ -65,11 +66,12 @@ export const useAuthStore = defineStore("auth", {
     canAccessNotas: (state) => tiene(state, ["admin", "jefe_obra", "control_gestion", "compras"]),
     canCreateNota: (state) => tiene(state, ["admin", "jefe_obra"]),
     canManageGlosario: (state) => tiene(state, ["admin", "jefe_obra"]),
-    canApproveNota: (state) => tiene(state, ["admin", "control_gestion"]),
+    // Autorizar la nota (y armar sus subnotas) o devolvérsela al jefe: Compras.
+    canAutorizar: (state) => tiene(state, ["admin", "compras"]),
     canManageProveedores: (state) => tiene(state, ["admin", "compras"]),
     canViewProveedores: (state) => tiene(state, ["admin", "compras", "control_gestion"]),
     canEnterCotizaciones: (state) => tiene(state, ["admin", "compras"]),
-    canVerCuadros: (state) => tiene(state, ["admin", "compras"]),
+    canVerCuadros: (state) => tiene(state, ["admin", "compras", "control_gestion"]),
     // Las obras son de Compras: las dan de alta el administrador y el jefe de obra.
     canManageObras: (state) => tiene(state, ["admin", "jefe_obra"]),
   },

@@ -316,6 +316,14 @@ img { max-width: 100%; height: auto; }
 .badge-yellow { background: rgba(180, 83, 9, 0.12);   color: #b45309; }
 .badge-red    { background: rgba(220, 38, 38, 0.12);  color: #dc2626; }
 .badge-gray   { background: rgba(107, 114, 128, 0.12); color: #4b5563; }
+.badge-blue   { background: rgba(59, 95, 204, 0.12);   color: var(--color-blue); }
+
+/* Cómo salió el pedido a cada proveedor (utils/estados.js, circuito del 02/12/2026). */
+.envio { display: inline-flex; align-items: center; gap: 5px; font-size: 0.8rem; font-weight: 600; }
+.envio-ok   { color: #15803d; }
+.envio-mal  { color: #dc2626; }
+.envio-mano { color: #b45309; }
+.envio-gris { color: var(--color-text-muted); }
 
 /* BOTONES PEQUEÑOS — usados en tablas */
 .btn-sm { padding: 5px 8px; border: none; border-radius: 6px; cursor: pointer; font-size: 0.8rem; font-weight: 600; margin: 2px; }

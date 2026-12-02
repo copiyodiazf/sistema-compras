@@ -1,5 +1,8 @@
+// Las cuentas para pasar a números lo que dice el presupuesto de un proveedor:
+// los números argentinos, la cantidad, la escala del precio y el IVA. La
+// lectura con IA está en utils/leerPresupuesto.js; las planillas Excel, sin IA,
+// acá (parsearExcel), para cuando no hay ANTHROPIC_API_KEY.
 import xlsx from "xlsx";
-import { extraerPresupuestoClaude, extraerPresupuestoClaudeMultiple, esExcel } from "./extraerConClaude.js";
 
 /**
  * Parsea un número en formato argentino (punto=miles, coma=decimal) o estándar JS.
@@ -302,178 +305,56 @@ export function parsearExcel(buffer, notaItems) {
 }
 
 /**
- * Parsea cualquier tipo de archivo (Excel, PDF, imagen) y mapea ítems contra notaItems.
- * Para Excel usa parser local; para PDF/imagen usa Claude Vision API.
- * @param {Buffer} buffer
- * @param {string} mimetype - MIME type del archivo
- * @param {Array} notaItems - [{id, descripcion, cantidad, unidad}]
- * @returns {Promise<{tiene_iva, formato, items_mapeados, items_no_mapeados, error?}>}
- */
-export async function parsearArchivo(buffer, mimetype, notaItems) {
-  // Excel → usar parser local (no requiere API key)
-  if (esExcel(mimetype)) {
-    return parsearExcel(buffer, notaItems);
-  }
-
-  // PDF / imagen → Claude Vision
-  const resultado = await extraerPresupuestoClaude(buffer, mimetype, notaItems);
-  if (!resultado.ok) {
-    return { tiene_iva: false, formato: 1, items_mapeados: [], items_no_mapeados: [], error: resultado.razon };
-  }
-
-  const { tiene_iva, precios } = resultado;
-  const UMBRAL_CONFIANZA = { alta: 1.0, media: 0.7, baja: 0.4 };
-
-  const items_mapeados = [];
-  const items_no_mapeados = [];
-  const itemsEncontradosIds = new Set();
-
-  for (const precio of precios) {
-    const notaItem = notaItems.find((i) => i.id === precio.nota_pedido_item_id);
-    if (!notaItem) continue;
-
-    const confianzaScore = UMBRAL_CONFIANZA[precio.confianza] ?? 0.4;
-    // Claude devuelve precio_unitario_texto como string en formato argentino → parsear en backend
-    const pUnitRawBruto = parsearNumeroArgentino(precio.precio_unitario_texto ?? precio.precio_unitario);
-    // Corregir escala si el precio está 1000× inflado (formato "388.820.760" en vez de "388.820,76")
-    const pUnitRaw = corregirEscalaPrecio(pUnitRawBruto, precio.total_fila_texto, precio.cantidad_texto);
-    // Si tiene_iva=false el precio viene con IVA incluido → dividir por 1.21
-    const pUnit = tiene_iva ? pUnitRaw : Math.round(pUnitRaw / 1.21 * 100) / 100;
-    const pConIva = Math.round(pUnit * 1.21 * 100) / 100;
-    // Cantidad: derivación matemática (total÷precio) → Claude → fallback nota
-    const cantPres = resolverCantidad(precio.cantidad_texto, precio.total_fila_texto, pUnitRaw, notaItem.cantidad);
-    console.log(`[parsear] ID:${notaItem.id} cant_txt="${precio.cantidad_texto}" total_fila="${precio.total_fila_texto}" pUnitRaw=${pUnitRaw} cantPres=${cantPres} total=${Math.round(pUnit*cantPres*100)/100}`);
-
-    // Ignorar filas de total/subtotal que Claude haya incluido por error
-    if (esTotalOSubtotal(precio.observaciones) || esTotalOSubtotal(notaItem.descripcion)) continue;
-
-    // Todos los ítems detectados van a mapeados (con badge de confianza para que el usuario revise los de baja confianza)
-    if (pUnit > 0) {
-      items_mapeados.push({
-        nota_pedido_item_id: notaItem.id,
-        descripcion_nota: notaItem.descripcion,
-        descripcion_archivo: precio.observaciones || notaItem.descripcion,
-        cantidad: cantPres,
-        precio_unitario: Math.round(pUnit * 100) / 100,
-        total: Math.round(pUnit * cantPres * 100) / 100,
-        precio_con_iva: Math.round(pConIva * 100) / 100,
-        total_con_iva: Math.round(pConIva * cantPres * 100) / 100,
-        confianza: Math.round(confianzaScore * 100),
-        observaciones: precio.observaciones || "",
-      });
-      itemsEncontradosIds.add(notaItem.id);
-    }
-  }
-
-  return { tiene_iva, formato: tiene_iva ? 2 : 1, items_mapeados, items_no_mapeados };
-}
-
-/**
- * Parsea múltiples archivos que representan UN mismo presupuesto.
- * - Los Excel se procesan localmente uno por uno y se mergean.
- * - Las imágenes y PDFs se agrupan en UNA sola llamada a Claude
- *   para que vea el presupuesto completo (todas las páginas juntas).
+ * Los precios que leyó la IA, pasados a lo que se guarda: precio unitario y
+ * total SIN IVA (como siempre), con su versión con IVA al lado, y la cantidad
+ * del presupuesto. Es la misma cuenta que se hacía desde Costos:
+ *   - la cantidad sale de total ÷ precio (la columna de precio a veces es
+ *     angosta y corta el número), con la de la IA y la de la nota de control;
+ *   - un precio leído 1000 veces más grande (tres decimales) se corrige;
+ *   - si el proveedor no discrimina el IVA, el precio lo incluye: se divide.
  *
- * @param {Array<{buffer: Buffer, mimetype: string}>} archivos
- * @param {Array} notaItems
- * @returns {Promise<{tiene_iva, formato, items_mapeados, items_no_mapeados, error?}>}
+ * @param precios   [{ nota_pedido_item_id, precio_unitario_texto, cantidad_texto, total_fila_texto, confianza, observaciones }]
+ * @param tiene_iva true si el proveedor discrimina el IVA (sus precios son sin IVA)
+ * @param notaItems los renglones contra los que se leyó [{ id, descripcion, cantidad }]
+ * @param pct       el porcentaje de IVA (21)
  */
-export async function parsearMultiplesArchivos(archivos, notaItems) {
-  const excels = archivos.filter((a) => esExcel(a.mimetype));
-  const noExcels = archivos.filter((a) => !esExcel(a.mimetype));
+export function preciosDeLectura(precios, tiene_iva, notaItems, pct = 21) {
+  const UMBRAL = { alta: 1.0, media: 0.7, baja: 0.4 };
+  const factor = 1 + pct / 100;
+  const items_mapeados = [];
+  for (const precio of precios || []) {
+    const notaItem = notaItems.find((i) => Number(i.id) === Number(precio.nota_pedido_item_id));
+    if (!notaItem) continue;
+    const score = UMBRAL[precio.confianza] ?? 0.4;
+    const pUnitRawBruto = parsearNumeroArgentino(precio.precio_unitario_texto ?? precio.precio_unitario);
+    const pUnitRaw = corregirEscalaPrecio(pUnitRawBruto, precio.total_fila_texto, precio.cantidad_texto);
+    const cantPres = resolverCantidad(precio.cantidad_texto, precio.total_fila_texto, pUnitRaw, notaItem.cantidad);
 
-  const resultados = [];
-
-  // Procesar Excel localmente (rápido, sin API)
-  for (const a of excels) {
-    resultados.push(parsearExcel(a.buffer, notaItems));
-  }
-
-  // Procesar imágenes/PDFs juntos en una sola llamada Claude
-  if (noExcels.length > 0) {
-    const resultado = await extraerPresupuestoClaudeMultiple(noExcels, notaItems);
-    if (!resultado.ok) {
-      resultados.push({ tiene_iva: false, formato: 1, items_mapeados: [], items_no_mapeados: [], error: resultado.razon });
-    } else {
-      const { tiene_iva, precios } = resultado;
-      const UMBRAL = { alta: 1.0, media: 0.7, baja: 0.4 };
-      const items_mapeados = [];
-      const items_no_mapeados = [];
-
-      for (const precio of precios) {
-        const notaItem = notaItems.find((i) => i.id === precio.nota_pedido_item_id);
-        if (!notaItem) continue;
-        const score = UMBRAL[precio.confianza] ?? 0.4;
-        // Claude devuelve precio_unitario_texto como string en formato argentino → parsear en backend
-        const pUnitRawBruto = parsearNumeroArgentino(precio.precio_unitario_texto ?? precio.precio_unitario);
-        // Corregir escala si el precio está 1000× inflado (formato "388.820.760" en vez de "388.820,76")
-        const pUnitRaw = corregirEscalaPrecio(pUnitRawBruto, precio.total_fila_texto, precio.cantidad_texto);
-        // Cantidad: derivación matemática (total÷precio) → Claude → fallback nota
-        const cantPres = resolverCantidad(precio.cantidad_texto, precio.total_fila_texto, pUnitRaw, notaItem.cantidad);
-
-        // PRECIO UNITARIO: el total de la fila suele estar completo (la columna de
-        // precio unitario a veces es angosta y corta el número). Si el precio leído
-        // difiere mucho de (total ÷ cantidad), confiar en el total que es más fiable.
-        const totalFilaRaw = parsearNumeroArgentino(precio.total_fila_texto);
-        let pUnitElegido = pUnitRaw;
-        if (totalFilaRaw > 0 && cantPres > 0) {
-          const pUnitDerivado = totalFilaRaw / cantPres;
-          const divergencia = Math.abs(pUnitRaw - pUnitDerivado) / Math.max(pUnitDerivado, 1);
-          if (divergencia > 0.05) {
-            console.log(`  [precio] leído=${pUnitRaw} vs total/cant=${Math.round(pUnitDerivado*100)/100} (dif ${Math.round(divergencia*100)}%) → uso total/cant`);
-            pUnitElegido = pUnitDerivado;
-          }
-        }
-
-        // Si tiene_iva=false el precio viene con IVA incluido → dividir por 1.21
-        const pUnit = tiene_iva ? pUnitElegido : Math.round(pUnitElegido / 1.21 * 100) / 100;
-        const pConIva = Math.round(pUnit * 1.21 * 100) / 100;
-        console.log(`[parsear] ID:${notaItem.id} "${notaItem.descripcion.substring(0,30)}" | cant_txt="${precio.cantidad_texto}" total_fila="${precio.total_fila_texto}" | pUnitRaw=${pUnitRaw} pUnit=${pUnit} cantPres=${cantPres} total=${Math.round(pUnit*cantPres*100)/100}`);
-
-        // Todos los ítems detectados van a mapeados (badge de confianza en rojo para baja)
-        if (pUnit > 0) {
-          items_mapeados.push({
-            nota_pedido_item_id: notaItem.id,
-            descripcion_nota: notaItem.descripcion,
-            descripcion_archivo: precio.observaciones || notaItem.descripcion,
-            cantidad: cantPres,
-            precio_unitario: Math.round(pUnit * 100) / 100,
-            total: Math.round(pUnit * cantPres * 100) / 100,
-            precio_con_iva: Math.round(pConIva * 100) / 100,
-            total_con_iva: Math.round(pConIva * cantPres * 100) / 100,
-            confianza: Math.round(score * 100),
-            observaciones: precio.observaciones || "",
-          });
-        }
-      }
-      resultados.push({ tiene_iva, formato: tiene_iva ? 2 : 1, items_mapeados, items_no_mapeados });
+    // El total de la fila suele estar completo: si el precio leído no cuadra
+    // con total ÷ cantidad, se confía en el total.
+    const totalFilaRaw = parsearNumeroArgentino(precio.total_fila_texto);
+    let pUnitElegido = pUnitRaw;
+    if (totalFilaRaw > 0 && cantPres > 0) {
+      const pUnitDerivado = totalFilaRaw / cantPres;
+      const divergencia = Math.abs(pUnitRaw - pUnitDerivado) / Math.max(pUnitDerivado, 1);
+      if (!pUnitRaw || divergencia > 0.05) pUnitElegido = pUnitDerivado;
     }
+
+    const pUnit = tiene_iva ? pUnitElegido : Math.round((pUnitElegido / factor) * 100) / 100;
+    const pConIva = Math.round(pUnit * factor * 100) / 100;
+    if (!(pUnit > 0)) continue;
+    items_mapeados.push({
+      nota_pedido_item_id: notaItem.id,
+      descripcion_nota: notaItem.descripcion,
+      descripcion_archivo: precio.observaciones || notaItem.descripcion,
+      cantidad: cantPres,
+      precio_unitario: Math.round(pUnit * 100) / 100,
+      total: Math.round(pUnit * cantPres * 100) / 100,
+      precio_con_iva: pConIva,
+      total_con_iva: Math.round(pConIva * cantPres * 100) / 100,
+      confianza: Math.round(score * 100),
+      observaciones: precio.observaciones || "",
+    });
   }
-
-  // Si todos fallaron, retornar el error
-  const errores = resultados.filter((r) => r.error);
-  if (errores.length === resultados.length) {
-    return { tiene_iva: false, formato: 1, items_mapeados: [], items_no_mapeados: [], error: errores.map((e) => e.error).join(" | ") };
-  }
-
-  // Mergear: tiene_iva = true si alguno detectó IVA discriminado
-  const tiene_iva = resultados.some((r) => !r.error && r.tiene_iva);
-
-  // items_mapeados: si el mismo item aparece en varios resultados, conservar el de mayor confianza
-  const mapeadosMap = new Map();
-  for (const r of resultados.filter((r) => !r.error)) {
-    for (const item of r.items_mapeados || []) {
-      const existing = mapeadosMap.get(item.nota_pedido_item_id);
-      if (!existing || item.confianza > existing.confianza) {
-        mapeadosMap.set(item.nota_pedido_item_id, item);
-      }
-    }
-  }
-
-  return {
-    tiene_iva,
-    formato: tiene_iva ? 2 : 1,
-    items_mapeados: Array.from(mapeadosMap.values()),
-    items_no_mapeados: resultados.flatMap((r) => r.items_no_mapeados || []),
-  };
+  return items_mapeados;
 }
