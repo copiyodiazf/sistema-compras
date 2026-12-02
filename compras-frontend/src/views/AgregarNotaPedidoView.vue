@@ -9,8 +9,11 @@
       <div style="display:grid; grid-template-columns:1fr 1fr 1fr; gap:16px; margin-bottom:24px;">
         <div class="form-group" style="margin:0;">
           <label>N° Nota</label>
-          <input type="text" v-model="form.numero" :readonly="!esEdicion" :disabled="!esEdicion" style="background:var(--color-surface-2); cursor:not-allowed; font-weight:600;" />
-          <small v-if="!esEdicion" style="color:var(--color-text-muted); font-size:0.75rem;">Número asignado automáticamente</small>
+          <!-- El número lo pone el servidor al guardar: el que se ve es el que
+               tendría ahora, y si otro guarda antes, le toca el siguiente. Una
+               vez guardada, lo corrige solo un administrador. -->
+          <input type="text" v-model="form.numero" :readonly="!puedeCambiarNumero" :disabled="!puedeCambiarNumero" style="background:var(--color-surface-2); cursor:not-allowed; font-weight:600;" />
+          <small v-if="!esEdicion" style="color:var(--color-text-muted); font-size:0.75rem;">Se confirma al guardar</small>
         </div>
         <div class="form-group" style="margin:0;">
           <label>Fecha *</label>
@@ -275,11 +278,12 @@
 <script>
 import api from "../config/axios.Config.js";
 import { useToast } from "vue-toastification";
+import { useAuthStore } from "../stores/authStore.js";
 
 export default {
   name: "AgregarNotaPedidoView",
   props: ["notaId", "obraId"],
-  setup() { return { toast: useToast() }; },
+  setup() { return { toast: useToast(), authStore: useAuthStore() }; },
   data() {
     return {
       loading: false,
@@ -303,6 +307,7 @@ export default {
   },
   computed: {
     esEdicion() { return !!this.notaId; },
+    puedeCambiarNumero() { return this.esEdicion && this.authStore.isAdmin; },
     rubrosConItems() {
       const map = {};
       for (const item of this.glosarioItems) {
@@ -540,7 +545,7 @@ export default {
           }
         } else {
           const res = await api.post("/notas-pedido", payload);
-          this.toast.success("Nota de pedido creada.");
+          this.toast.success(`Nota de pedido ${res.data?.numero || ""} creada.`);
           if (this.obraId) {
             this.$router.push({ name: "NotaPedidoDetalleObra", params: { obraId: this.obraId, notaId: res.data.id } });
           } else {

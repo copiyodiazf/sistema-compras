@@ -49,10 +49,48 @@ En Costos, el lado de la separación es `costos-backend/utils/sistemaCompras.js`
 (`COMPRAS_SEPARADO=true` deja afuera a los de compras, les dice a dónde ir con
 `COMPRAS_URL` y apaga allá el circuito).
 
+## El circuito, tal como quedó en la revisión del 30/11/2026
+
+- **Número de nota** (`routes/notasPedido.js`). Lo pone el servidor al
+  guardar, con un índice único y un reintento. Antes se reservaba al abrir el
+  formulario, y dos jefes de obra a la vez guardaban el mismo número. Lo corrige
+  solo el administrador, sin repetir otro. Editar una nota no la pasa a una
+  obra cerrada.
+- **Pedido de cotización** (`utils/pedidoCotizacion.js`). Al aprobar, cada
+  proveedor activo con teléfono de los rubros de la nota recibe una cotización
+  **pendiente**: ahí se carga lo que contesta por WhatsApp. Sin ella, la lectura
+  automática de presupuestos nunca había funcionado, tampoco en Costos.
+  - Un envío que falla no deshace la aprobación ni corta los demás. La
+    respuesta dice a quién salió y a quién no.
+  - `POST /notas-pedido/:id/reenviar-pedido` (botón en la nota) lo manda de
+    nuevo a los que no contestaron, o a uno solo.
+- **Una cotización por proveedor y nota** (índice único). Guardar precios,
+  importar un presupuesto o lo que llega por WhatsApp completan esa misma.
+  - Cada precio tiene que ser de un renglón de esa nota.
+  - La edición cambia solo fecha, observaciones, IVA y proveedor: ni la nota
+    ni el estado.
+  - Todo va en una transacción.
+- **El WhatsApp** busca al proveedor por los últimos 10 dígitos del teléfono.
+  La cotización es la pendiente más reciente; si ya contestó, la recibida más
+  reciente, así un segundo archivo completa la misma.
+- **Adjudicación por rubro** (`models/Adjudicacion.js`, `utils/adjudicaciones.js`).
+  - Una fila por nota y rubro. `PUT /cotizaciones/:id/adjudicar` lleva
+    `{ rubro_id }`; sin rubro, adjudica todos los que ese proveedor cotizó.
+  - Antes había una sola adjudicación por nota: adjudicar el segundo rubro le
+    sacaba la adjudicación al primero.
+  - La cotización queda "adjudicada" si se le compra algún rubro. Las notas de
+    antes, sin filas, toman la cotización marcada adjudicada.
+- **Artículos nuevos de un presupuesto importado.** Se agregan a la nota ya
+  aprobada, marcados en observaciones ("Agregado por compras… no estaba en la
+  nota aprobada"). Sin rubro válido no se guarda nada.
+- **Migración 2026113001.** Agrega los dos índices únicos a una base que ya
+  existía. Si hay repetidos, avisa y no los agrega. La tabla `adjudicaciones` la
+  crea `sync()`.
+
 ## Comandos
 
 ```bash
-cd compras-backend && npm test        # base de prueba nueva (74 pruebas)
+cd compras-backend && npm test        # base de prueba nueva (100 pruebas)
 cd compras-backend && node server.js  # local en el 3002 (base comprasmdf)
 cd compras-frontend && npm run dev    # la página en el 5175
 cd compras-frontend && npm run build  # verificar que compila

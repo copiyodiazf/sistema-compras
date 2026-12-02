@@ -43,6 +43,7 @@ import "./models/NotaPedido.js";
 import "./models/NotaPedidoItem.js";
 import "./models/Cotizacion.js";
 import "./models/CotizacionItem.js";
+import "./models/Adjudicacion.js";
 import "./models/Associations.js";
 
 // Rutas

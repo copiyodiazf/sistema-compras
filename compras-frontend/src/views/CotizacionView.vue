@@ -22,13 +22,20 @@
             <div>
               <strong>{{ cot.proveedor?.nombre }}</strong>
               <span style="color:var(--color-text-muted); font-size:0.85rem; margin-left:10px;">{{ formatFecha(cot.fecha) }}</span>
+              <!-- Se le pidió por WhatsApp al aprobar la nota: si contesta con su
+                   presupuesto se carga solo; si no, se cargan los precios con Editar. -->
+              <span v-if="cot.estado === 'pendiente'" class="badge badge-yellow" style="margin-left:10px;">Esperando respuesta</span>
+              <span v-else-if="cot.estado === 'adjudicada'" class="badge badge-green" style="margin-left:10px;">Adjudicada</span>
             </div>
             <div style="display:flex; gap:8px;">
               <button class="btn-sm btn-edit" @click="iniciarFormCot(cot)">Editar</button>
               <button class="btn-sm btn-delete" @click="eliminarCotizacion(cot.id)">Eliminar</button>
             </div>
           </div>
-          <table class="tabla-gastos" style="font-size:0.85rem;">
+          <p v-if="!(cot.items || []).length" style="font-size:0.85rem; color:var(--color-text-muted); margin:0 0 8px;">
+            Todavía sin precios.
+          </p>
+          <table v-else class="tabla-gastos" style="font-size:0.85rem;">
             <thead>
               <tr>
                 <th>Rubro</th>
@@ -126,6 +133,9 @@
 import api from "../config/axios.Config.js";
 import { useToast } from "vue-toastification";
 
+// El día de hoy en Argentina: con toISOString (UTC), después de las 21 ya era mañana.
+const hoyArgentina = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires" }).format(new Date());
+
 export default {
   name: "CotizacionView",
   props: ["notaId"],
@@ -171,7 +181,7 @@ export default {
       if (cot) {
         this.formCot = {
           proveedor_id: cot.proveedor_id,
-          fecha: cot.fecha || new Date().toISOString().split("T")[0],
+          fecha: cot.fecha || hoyArgentina(),
           observaciones: cot.observaciones || "",
           items: (this.nota?.items || []).map((notaItem) => {
             const cotItem = cot.items?.find((ci) => ci.nota_pedido_item_id === notaItem.id);
@@ -189,7 +199,7 @@ export default {
       } else {
         this.formCot = {
           proveedor_id: "",
-          fecha: new Date().toISOString().split("T")[0],
+          fecha: hoyArgentina(),
           observaciones: "",
           items: (this.nota?.items || []).map((i) => ({
             nota_pedido_item_id: i.id,
@@ -232,8 +242,10 @@ export default {
           await api.put(`/cotizaciones/${this.editingCotId}`, payload);
           this.toast.success("Cotización actualizada.");
         } else {
-          await api.post(`/cotizaciones/nota/${this.notaId}`, payload);
-          this.toast.success("Cotización guardada.");
+          // Si el proveedor ya tenía cotización en la nota, el servidor completa
+          // esa (una por proveedor y nota) y lo dice.
+          const { data } = await api.post(`/cotizaciones/nota/${this.notaId}`, payload);
+          this.toast.success(data?.actualizada ? "Ese proveedor ya tenía cotización en esta nota: se completó con estos precios." : "Cotización guardada.");
         }
         this.mostrarFormulario = false;
         await this.cargarDatos();

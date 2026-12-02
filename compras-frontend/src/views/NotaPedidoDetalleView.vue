@@ -112,6 +112,11 @@
           <button v-if="puedeCotizar" class="btn-action btn-proveedores" @click="irCotizar">
             <i class="fas fa-dollar-sign"></i> Cargar Cotizaciones
           </button>
+          <!-- Si el WhatsApp falló al aprobar, el proveedor perdió el mensaje o
+               se cargó un proveedor nuevo en el rubro. -->
+          <button v-if="puedeCotizar" class="btn-action btn-notas" @click="reenviarPedido" :disabled="loadingAction">
+            <i class="fab fa-whatsapp"></i> Reenviar pedido de cotización
+          </button>
           <button v-if="puedeVerComparativo" class="btn-action btn-admin" @click="irComparativo">
             <i class="fas fa-table"></i> Cuadro Comparativo
           </button>
@@ -248,11 +253,24 @@ export default {
       if (!confirm("¿Aprobar esta nota de pedido? Se enviará WhatsApp a los proveedores correspondientes.")) return;
       this.loadingAction = true;
       try {
-        await api.put(`/notas-pedido/${this.notaId}/aprobar`, { notas_gestion: this.notasGestion });
-        this.toast.success("Nota aprobada. Se enviaron notificaciones a Compras y proveedores.");
+        // El servidor dice a qué proveedores les llegó el pedido y a cuáles no.
+        const { data } = await api.put(`/notas-pedido/${this.notaId}/aprobar`, { notas_gestion: this.notasGestion });
+        const fallo = (data?.pedidos?.fallidos || []).length > 0;
+        this.toast[fallo ? "warning" : "success"](data?.message || "Nota aprobada.", { timeout: fallo ? 15000 : 8000 });
         await this.cargarNota();
       } catch (err) {
         this.toast.error(err.response?.data?.message || "Error al aprobar.");
+      } finally { this.loadingAction = false; }
+    },
+    async reenviarPedido() {
+      if (!confirm("¿Reenviar el pedido de cotización por WhatsApp a los proveedores que todavía no contestaron?")) return;
+      this.loadingAction = true;
+      try {
+        const { data } = await api.post(`/notas-pedido/${this.notaId}/reenviar-pedido`, {});
+        const fallo = (data?.pedidos?.fallidos || []).length > 0;
+        this.toast[fallo ? "warning" : "success"](data?.message || "Pedido reenviado.", { timeout: fallo ? 15000 : 8000 });
+      } catch (err) {
+        this.toast.error(err.response?.data?.message || "No se pudo reenviar el pedido.");
       } finally { this.loadingAction = false; }
     },
     async rechazar() {

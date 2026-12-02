@@ -35,7 +35,7 @@
                 <th class="th-item">Cant.</th>
                 <th v-for="prov in cuadro.proveedores" :key="prov.id" class="th-proveedor">
                   {{ prov.nombre }}
-                  <div v-if="proveedorAdjudicado === prov.id" style="font-size:0.7rem; color:#4ade80; margin-top:2px;">✓ ADJUDICADO</div>
+                  <div v-if="adjudicados.has(prov.id)" style="font-size:0.7rem; color:#4ade80; margin-top:2px;">✓ ADJUDICADO</div>
                 </th>
               </tr>
             </thead>
@@ -51,6 +51,7 @@
                     <div class="precio-unit">{{ formatMonto(precio.precio_unitario) }}</div>
                     <div class="precio-total">Total: {{ formatMonto(precio.total) }}</div>
                     <div v-if="precio.es_minimo" class="minimo-tag">✓ Menor precio</div>
+                    <div v-if="precio.adjudicada" class="minimo-tag">✓ Adjudicado</div>
                     <div v-if="precio.fuente === 'automatica'" class="auto-tag">🤖 Auto</div>
                   </div>
                   <div v-else class="precio-sin">—</div>
@@ -66,10 +67,11 @@
                   </div>
                   <div v-if="authStore.canEnterCotizaciones" style="margin-top:6px;">
                     <button
-                      v-if="proveedorAdjudicado !== prov.id"
+                      v-if="!adjudicados.has(prov.id)"
                       class="btn-adjudicar"
                       @click="adjudicar(prov.id)"
                       :disabled="loadingAdjudicar"
+                      title="Le compra todos los rubros en que cotizó. Para adjudicar un solo rubro, usá Cuadros comparativos."
                     >
                       ✓ Adjudicar
                     </button>
@@ -100,8 +102,14 @@ export default {
       cuadro: null,
       loading: true,
       loadingAdjudicar: false,
-      proveedorAdjudicado: null,
     };
+  },
+  computed: {
+    // Cada rubro se adjudica por separado (models/Adjudicacion.js del
+    // servidor): puede haber un proveedor adjudicado por rubro.
+    adjudicados() {
+      return new Set((this.cuadro?.cuadro || []).flatMap((item) => item.precios.filter((p) => p.adjudicada).map((p) => p.proveedor_id)));
+    },
   },
   methods: {
     formatMonto(v) {
@@ -120,16 +128,11 @@ export default {
       try {
         const res = await api.get(`/cotizaciones/nota/${this.notaId}/cuadro`);
         this.cuadro = res.data;
-        // Detectar proveedor adjudicado
-        for (const item of res.data?.cuadro || []) {
-          const adj = item.precios.find((p) => p.adjudicada);
-          if (adj) { this.proveedorAdjudicado = adj.proveedor_id; break; }
-        }
       } catch { this.toast.error("Error al cargar el cuadro comparativo."); }
       finally { this.loading = false; }
     },
     async adjudicar(proveedorId) {
-      if (!confirm("¿Adjudicar la compra a este proveedor?")) return;
+      if (!confirm("¿Adjudicar a este proveedor todos los rubros en que cotizó?")) return;
       let cotizacionId = null;
       for (const item of this.cuadro?.cuadro || []) {
         const p = item.precios.find((p) => p.proveedor_id === proveedorId);
@@ -138,18 +141,17 @@ export default {
       if (!cotizacionId) { this.toast.warning("No se encontró la cotización."); return; }
       this.loadingAdjudicar = true;
       try {
-        await api.put(`/cotizaciones/${cotizacionId}/adjudicar`);
-        this.toast.success("Adjudicación guardada.");
-        this.proveedorAdjudicado = proveedorId;
+        const { data } = await api.put(`/cotizaciones/${cotizacionId}/adjudicar`, {});
+        this.toast.success(data?.message || "Adjudicación guardada.");
         await this.cargarCuadro();
-      } catch { this.toast.error("Error al adjudicar."); }
+      } catch (err) { this.toast.error(err.response?.data?.message || "Error al adjudicar."); }
       finally { this.loadingAdjudicar = false; }
     },
     // Un Excel de verdad, con el logo y los colores de la empresa
     // (utils/cuadroComparativoExcel.js), no la tabla de la pantalla.
     async exportarExcel() {
       if (!this.cuadro?.proveedores?.length) { this.toast.info("Todavía no hay cotizaciones para comparar."); return; }
-      try { await descargarCuadroComparativo(this.cuadro, this.proveedorAdjudicado); }
+      try { await descargarCuadroComparativo(this.cuadro, this.adjudicados); }
       catch { this.toast.error("No se pudo armar el Excel."); }
     },
   },

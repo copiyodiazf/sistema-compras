@@ -10,6 +10,7 @@ import NotaPedido from "./NotaPedido.js";
 import NotaPedidoItem from "./NotaPedidoItem.js";
 import Cotizacion from "./Cotizacion.js";
 import CotizacionItem from "./CotizacionItem.js";
+import Adjudicacion from "./Adjudicacion.js";
 import "./ItemGlosario.js";
 
 // NotaPedido — Obra (N:1). Las obras son de Compras (routes/obras.js). Sin
@@ -51,3 +52,9 @@ CotizacionItem.belongsTo(Cotizacion, { foreignKey: "cotizacion_id", as: "cotizac
 // CotizacionItem — NotaPedidoItem (N:1)
 NotaPedidoItem.hasMany(CotizacionItem, { foreignKey: "nota_pedido_item_id", as: "cotizacionItems" });
 CotizacionItem.belongsTo(NotaPedidoItem, { foreignKey: "nota_pedido_item_id", as: "notaPedidoItem" });
+
+// Adjudicación de cada rubro de la nota (models/Adjudicacion.js). Sin
+// restricciones en la base: las rutas las borran junto con la cotización.
+NotaPedido.hasMany(Adjudicacion, { foreignKey: "nota_pedido_id", as: "adjudicaciones", constraints: false });
+Adjudicacion.belongsTo(Cotizacion, { foreignKey: "cotizacion_id", as: "cotizacion", constraints: false });
+Cotizacion.hasMany(Adjudicacion, { foreignKey: "cotizacion_id", as: "adjudicaciones", constraints: false });

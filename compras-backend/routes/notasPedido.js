@@ -6,15 +6,16 @@ import NotaPedidoItem from "../models/NotaPedidoItem.js";
 import Obra from "../models/Obra.js";
 import Usuario from "../models/Usuario.js";
 import Rubro from "../models/Rubro.js";
-import Proveedor from "../models/Proveedor.js";
-import ProveedorRubro from "../models/ProveedorRubro.js";
 import ItemGlosario from "../models/ItemGlosario.js";
+import Cotizacion from "../models/Cotizacion.js";
+import { sequelize } from "../database.js";
 import { authMiddleware } from "./auth.js";
 import { hasRole } from "../middlewares/authorization.js";
 import { sendMail, notifyControlGestion, notifyCompras } from "../utils/mailer.js";
-import { sendWhatsApp, sendWhatsAppDocument } from "./whatsapp.js";
+import { sendWhatsApp } from "./whatsapp.js";
 import { parsearNotaArchivo, sugerirRubroLocal } from "../utils/parsearNotaExcel.js";
-import { generarPdfSolicitud } from "../utils/pdfSolicitud.js";
+import { rubrosConProveedores, prepararCotizaciones, mandarPedidos, textoDelPedido } from "../utils/pedidoCotizacion.js";
+import { hoyArgentina } from "../utils/fechas.js";
 
 const upload = multer({ defParamCharset: "utf8", storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
 
@@ -45,40 +46,31 @@ function buildMsgCompras(nota) {
   );
 }
 
-// Saludo según la hora del día
-function saludoSegunHora() {
-  const h = new Date().getHours();
-  if (h < 12) return "Buenos días";
-  if (h < 20) return "Buenas tardes";
-  return "Buenas noches";
-}
-
-// Mensaje de texto que se envía ANTES del PDF de solicitud
-function buildMsgSaludoProveedor() {
-  return (
-    `${saludoSegunHora()}, solicitamos cotización de los siguientes materiales.\n` +
-    `Por favor indicar además formas y plazos de pago.`
-  );
-}
-
 // ─────────────────────────────────────────────────────────────────────────────
-// Genera el próximo número de nota: NP-AAAA-NNNN
-async function generarProximoNumero() {
-  const anio = new Date().getFullYear();
-  const prefijo = `NP-${anio}-`;
-  const ultima = await NotaPedido.findOne({
-    where: { numero: { [Op.like]: `${prefijo}%` } },
-    order: [["numero", "DESC"]],
+// El próximo número de nota: NP-AAAA-NNNN, con el año de Argentina (en Render el
+// servidor está en UTC: el 31/12 a la noche ya era el año siguiente). El mayor
+// se busca leyendo los números, no ordenando el texto: "NP-2027-10000" va
+// antes que "NP-2027-9999" como texto.
+async function generarProximoNumero(transaction) {
+  const prefijo = `NP-${hoyArgentina().slice(0, 4)}-`;
+  const filas = await NotaPedido.findAll({
+    where: { numero: { [Op.like]: `${prefijo}%` } }, attributes: ["numero"], raw: true, transaction,
   });
-  let secuencial = 1;
-  if (ultima) {
-    const n = parseInt(String(ultima.numero).replace(prefijo, ""), 10);
-    if (!isNaN(n)) secuencial = n + 1;
-  }
-  return `${prefijo}${String(secuencial).padStart(4, "0")}`;
+  const mayor = filas.reduce((m, f) => Math.max(m, parseInt(String(f.numero).slice(prefijo.length), 10) || 0), 0);
+  return `${prefijo}${String(mayor + 1).padStart(4, "0")}`;
 }
 
-// GET /api/notas-pedido/proximo-numero — devuelve el próximo número a asignar
+const esRepetido = (err) => err?.name === "SequelizeUniqueConstraintError";
+
+// La nota con lo que necesitan la aprobación y el pedido de cotización.
+const conRenglones = [
+  { model: Obra, as: "obra", attributes: ["id", "nombre"] },
+  { model: NotaPedidoItem, as: "items", include: [{ model: Rubro, as: "rubro" }] },
+];
+
+// GET /api/notas-pedido/proximo-numero — el que tendría si se guardara ahora.
+// Es solo para mostrar: el número de verdad se asigna al guardar (si otro guardó
+// antes, le toca el siguiente).
 
 // Solo lo que es del renglón, y la nota es la de la URL: con "...item" al
 // final, un nota_pedido_id en el cuerpo pisaba el correcto y un jefe de obra
@@ -289,7 +281,9 @@ router.post(
   hasRole(["admin", "jefe_obra"]),
   async (req, res) => {
     try {
-      const { numero, fecha, obra_id, items = [] } = req.body;
+      // El número que manda la pantalla no se usa: lo pidió al abrir el
+      // formulario, y si otro guardó una nota mientras tanto, era el mismo.
+      const { fecha, obra_id, items = [] } = req.body;
       if (!fecha || !obra_id) {
         return res
           .status(400)
@@ -302,20 +296,29 @@ router.post(
       if (!obra) return res.status(400).json({ message: "Esa obra no existe. Dala de alta en Obras." });
       if (!obra.activa) return res.status(400).json({ message: `La obra "${obra.nombre}" está cerrada: no se le pueden pedir materiales. Si sigue, reabrila desde Obras.` });
 
-      // Generar número automático y realista: NP-AAAA-NNNN
-      const numeroFinal = numero || (await generarProximoNumero());
-
-      const nota = await NotaPedido.create({
-        numero: numeroFinal,
-        fecha,
-        obra_id,
-        estado: "borrador",
-        creado_por_id: req.user.id,
-      });
-
-      for (const item of items) {
-        if (item.rubro_id && item.descripcion && item.cantidad && item.unidad) {
-          await NotaPedidoItem.create({ ...camposDeItem(item), nota_pedido_id: nota.id });
+      // El número se asigna al guardar, con la nota y sus renglones juntos: si
+      // otro guardó una al mismo tiempo y le tocó el mismo, el índice único lo
+      // frena y se prueba con el siguiente.
+      let nota = null;
+      for (let intento = 1; !nota; intento++) {
+        try {
+          nota = await sequelize.transaction(async (t) => {
+            const n = await NotaPedido.create({
+              numero: await generarProximoNumero(t),
+              fecha,
+              obra_id,
+              estado: "borrador",
+              creado_por_id: req.user.id,
+            }, { transaction: t });
+            for (const item of items) {
+              if (item.rubro_id && item.descripcion && item.cantidad && item.unidad) {
+                await NotaPedidoItem.create({ ...camposDeItem(item), nota_pedido_id: n.id }, { transaction: t });
+              }
+            }
+            return n;
+          });
+        } catch (err) {
+          if (!esRepetido(err) || intento >= 5) throw err;
         }
       }
 
@@ -368,21 +371,42 @@ router.put("/:id", authMiddleware, async (req, res) => {
     }
 
     const { items, ...datos } = req.body;
-    const camposPermitidos = ["numero", "fecha", "obra_id", "notas_gestion"];
     const update = {};
-    for (const campo of camposPermitidos) {
+    for (const campo of ["fecha", "notas_gestion"]) {
       if (datos[campo] !== undefined) update[campo] = datos[campo];
     }
-    await nota.update(update);
+    // El número lo cambia solo el administrador (corregir uno), y sin repetir
+    // otro: la pantalla de edición lo manda siempre, igual al que tenía.
+    if (datos.numero !== undefined && String(datos.numero).trim() !== nota.numero) {
+      if (rol !== "admin") return res.status(403).json({ message: "El número de la nota lo corrige solo un administrador." });
+      const numero = String(datos.numero).trim();
+      if (!numero) return res.status(400).json({ message: "Falta el número de la nota." });
+      const otra = await NotaPedido.findOne({ where: { numero, id: { [Op.ne]: nota.id } } });
+      if (otra) return res.status(409).json({ message: `El número ${numero} ya lo tiene otra nota.` });
+      update.numero = numero;
+    }
+    // Pasarla a otra obra, con los mismos controles que al crearla: que exista
+    // y esté abierta. Antes se podía mandar a una cerrada o a una que no existe.
+    if (datos.obra_id !== undefined && Number(datos.obra_id) !== Number(nota.obra_id)) {
+      const obra = await Obra.findByPk(datos.obra_id);
+      if (!obra) return res.status(400).json({ message: "Esa obra no existe. Dala de alta en Obras." });
+      if (!obra.activa) return res.status(400).json({ message: `La obra "${obra.nombre}" está cerrada: no se le pueden pedir materiales.` });
+      update.obra_id = obra.id;
+    }
 
-    if (Array.isArray(items)) {
-      await NotaPedidoItem.destroy({ where: { nota_pedido_id: nota.id } });
-      for (const item of items) {
-        if (item.rubro_id && item.descripcion && item.cantidad && item.unidad) {
-          await NotaPedidoItem.create({ ...camposDeItem(item), nota_pedido_id: nota.id });
+    // La cabecera y los renglones juntos: antes se borraban los renglones y,
+    // si fallaba uno al volver a crearlos, la nota quedaba sin la mitad.
+    await sequelize.transaction(async (t) => {
+      await nota.update(update, { transaction: t });
+      if (Array.isArray(items)) {
+        await NotaPedidoItem.destroy({ where: { nota_pedido_id: nota.id }, transaction: t });
+        for (const item of items) {
+          if (item.rubro_id && item.descripcion && item.cantidad && item.unidad) {
+            await NotaPedidoItem.create({ ...camposDeItem(item), nota_pedido_id: nota.id }, { transaction: t });
+          }
         }
       }
-    }
+    });
 
     const result = await NotaPedido.findByPk(nota.id, {
       include: [
@@ -396,6 +420,7 @@ router.put("/:id", authMiddleware, async (req, res) => {
     });
     res.json(result);
   } catch (err) {
+    if (esRepetido(err)) return res.status(409).json({ message: "Ese número ya lo tiene otra nota." });
     console.error("Error editando nota de pedido:", err);
     res.status(500).json({ message: "Error al actualizar nota de pedido" });
   }
@@ -488,16 +513,20 @@ router.put(
           .json({ message: "Solo se puede aprobar desde estado pendiente_gestion." });
       }
 
+      // La aprobación y las cotizaciones pendientes van juntas: el proveedor
+      // que contesta por WhatsApp tiene que encontrar la suya
+      // (utils/pedidoCotizacion.js).
       const { notas_gestion } = req.body;
-      await nota.update({
-        estado: "aprobada",
-        notas_gestion: notas_gestion ?? nota.notas_gestion,
+      const rubros = await rubrosConProveedores(nota);
+      await sequelize.transaction(async (t) => {
+        await nota.update({ estado: "aprobada", notas_gestion: notas_gestion ?? nota.notas_gestion }, { transaction: t });
+        await prepararCotizaciones(nota, rubros, { transaction: t });
       });
 
-      // WA + email a Compras
+      // Los avisos, con la nota ya aprobada: si uno falla, no la desaprueba ni
+      // corta los demás, y la respuesta dice a quién no le llegó.
       const waCompras = process.env.WHATSAPP_COMPRAS;
       if (waCompras) await sendWhatsApp(waCompras, buildMsgCompras(nota));
-
       const emailCompras = process.env.EMAIL_COMPRAS;
       if (emailCompras) {
         await sendMail(
@@ -506,42 +535,55 @@ router.put(
           notifyCompras(nota)
         );
       }
+      const pedidos = await mandarPedidos(nota, rubros);
 
-      // WA automático a proveedores agrupados por rubro
-      const rubroIds = [...new Set(nota.items.map((i) => i.rubro_id))];
-      for (const rubroId of rubroIds) {
-        const itemsDeRubro = nota.items.filter((i) => i.rubro_id === rubroId);
-        const rubroNombre = itemsDeRubro[0]?.rubro?.nombre || "Sin rubro";
-
-        const proveedorRubros = await ProveedorRubro.findAll({
-          where: { rubro_id: rubroId },
-          include: [
-            {
-              model: Proveedor,
-              as: "proveedor",
-              where: { activo: true },
-            },
-          ],
-        });
-
-        // Generar el PDF de la solicitud una vez por rubro
-        const pdfBuffer = await generarPdfSolicitud(nota, rubroNombre, itemsDeRubro);
-        const base64Pdf = pdfBuffer.toString("base64");
-        const filename = `Solicitud_Cotizacion_N${nota.numero}_${rubroNombre}.pdf`.replace(/[^\w.\-]+/g, "_");
-        for (const pr of proveedorRubros) {
-          const prov = pr.proveedor;
-          if (!prov.telefono) continue;
-          // 1) mensaje de saludo + pedido de cotización
-          await sendWhatsApp(prov.telefono, buildMsgSaludoProveedor());
-          // 2) el PDF con el detalle de materiales
-          await sendWhatsAppDocument(prov.telefono, base64Pdf, filename, "");
-        }
-      }
-
-      res.json({ ok: true, message: "Nota aprobada y notificaciones enviadas", nota });
+      res.json({ ok: true, message: `Nota aprobada. ${textoDelPedido(pedidos)}`, nota, pedidos });
     } catch (err) {
       console.error("Error aprobando nota de pedido:", err);
       res.status(500).json({ message: "Error al aprobar nota de pedido" });
+    }
+  }
+);
+
+// ─────────────────────────────────────────────────────────────────────────────
+// POST /api/notas-pedido/:id/reenviar-pedido — { proveedor_id? }
+// Vuelve a mandar el pedido de cotización de una nota aprobada: a los
+// proveedores que todavía no contestaron (también a los que se agregaron al
+// rubro después de aprobarla), o solo a uno. Para cuando el envío falló, el
+// proveedor perdió el mensaje o se cargó un proveedor nuevo.
+// ─────────────────────────────────────────────────────────────────────────────
+router.post(
+  "/:id/reenviar-pedido",
+  authMiddleware,
+  hasRole(["admin", "compras"]),
+  async (req, res) => {
+    try {
+      const nota = await NotaPedido.findByPk(req.params.id, { include: conRenglones });
+      if (!nota) return res.status(404).json({ message: "Nota de pedido no encontrada" });
+      if (nota.estado !== "aprobada") {
+        return res.status(400).json({ message: "El pedido de cotización se manda solo de notas aprobadas." });
+      }
+      const rubros = await rubrosConProveedores(nota);
+      const deLaNota = new Set(rubros.flatMap((r) => r.proveedores.map((p) => p.id)));
+      const uno = req.body?.proveedor_id ? Number(req.body.proveedor_id) : null;
+      if (uno && !deLaNota.has(uno)) {
+        return res.status(400).json({ message: "Ese proveedor no está en ninguno de los rubros de la nota (o está dado de baja)." });
+      }
+      await sequelize.transaction((t) => prepararCotizaciones(nota, rubros, { transaction: t }));
+      let a;
+      if (uno) a = new Set([uno]);
+      else {
+        const pendientes = await Cotizacion.findAll({ where: { nota_pedido_id: nota.id, estado: "pendiente" }, attributes: ["proveedor_id"] });
+        a = new Set(pendientes.map((c) => c.proveedor_id).filter((id) => deLaNota.has(id)));
+      }
+      if (!a.size) {
+        return res.json({ ok: true, message: "Todos los proveedores de la nota ya contestaron: no hay a quién reenviarle.", pedidos: null });
+      }
+      const pedidos = await mandarPedidos(nota, rubros, { soloProveedores: a });
+      res.json({ ok: true, message: textoDelPedido(pedidos), pedidos });
+    } catch (err) {
+      console.error("Error reenviando el pedido de cotización:", err);
+      res.status(500).json({ message: "Error al reenviar el pedido de cotización" });
     }
   }
 );

@@ -13,6 +13,15 @@ import { mismaClave } from "../utils/claves.js";
 
 const router = express.Router();
 
+// El proveedor activo con ese teléfono, comparando los últimos 10 dígitos.
+const diezDigitos = (t) => String(t || "").replace(/\D/g, "").slice(-10);
+async function proveedorPorTelefono(telefono) {
+  const clave = diezDigitos(telefono);
+  if (clave.length < 8) return null;
+  const candidatos = await Proveedor.findAll({ where: { activo: true, telefono: { [Op.like]: `%${clave.slice(-4)}%` } } });
+  return candidatos.find((p) => diezDigitos(p.telefono) === clave) || null;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // BUFFER de archivos por proveedor (para juntar varias imágenes/PDFs de un
 // mismo presupuesto que llegan en mensajes separados).
@@ -116,7 +125,14 @@ async function procesarBufferMedia(phone) {
     let obsFinal = `[AUTO] ${notaIva}`;
     if (entry.texto) obsFinal += `\n${entry.texto}`;
 
-    await cotizacion.update({ estado: "recibida", auto_leida: true, observaciones: obsFinal });
+    // Lo que ya decía la cotización queda (un segundo archivo no borra lo del
+    // primero), y una que se adjudicó mientras tanto sigue adjudicada.
+    const obsAntes = cotizacion.observaciones || "";
+    await cotizacion.update({
+      estado: cotizacion.estado === "adjudicada" ? "adjudicada" : "recibida",
+      auto_leida: true,
+      observaciones: obsAntes && !obsAntes.includes(obsFinal) ? `${obsAntes}\n${obsFinal}` : obsFinal,
+    });
 
     console.log(`✅ Presupuesto de ${proveedor?.nombre} procesado: ${itemsGuardados} ítems de ${archivosBuffers.length} archivo(s) | IVA discriminado: ${resultado.tiene_iva}`);
 
@@ -267,8 +283,10 @@ router.post("/webhook", async (req, res) => {
       return;
     }
 
-    // Buscar proveedor por teléfono
-    const proveedor = await Proveedor.findOne({ where: { telefono: phone, activo: true } });
+    // Buscar proveedor por teléfono. Por los últimos 10 dígitos (característica
+    // y número): WhatsApp manda 5493854123456 y el proveedor puede estar
+    // cargado como 3854123456 o "+54 9 385 412-3456".
+    const proveedor = await proveedorPorTelefono(phone);
     if (!proveedor) {
       console.log(`⏭ Ignorado: no hay proveedor activo con teléfono ${phone}`);
       return;
@@ -320,9 +338,12 @@ router.post("/webhook", async (req, res) => {
     // ─────────────────────────────────────────────────────────────────────
     // CASO B: mensaje con ARCHIVO → parsear presupuesto
     // ─────────────────────────────────────────────────────────────────────
-    // Buscar la cotización más reciente del proveedor en una nota aprobada
-    const cotizacion = await Cotizacion.findOne({
-      where: { proveedor_id: proveedor.id, estado: "pendiente" },
+    // La cotización a la que va: la más reciente que espera respuesta (la deja
+    // el pedido al aprobar la nota, utils/pedidoCotizacion.js). Si ya contestó,
+    // la más reciente con precios: un archivo que llega después del primero (o
+    // una corrección) completa esa misma. Una ya adjudicada no se toca.
+    const buscarCotizacion = (estado) => Cotizacion.findOne({
+      where: { proveedor_id: proveedor.id, estado },
       include: [
         {
           model: NotaPedido,
@@ -339,9 +360,10 @@ router.post("/webhook", async (req, res) => {
       ],
       order: [["createdAt", "DESC"]],
     });
+    const cotizacion = (await buscarCotizacion("pendiente")) || (await buscarCotizacion("recibida"));
 
     if (!cotizacion) {
-      console.log(`⏭ Ignorado: ${proveedor.nombre} no tiene cotizaciones pendientes en notas aprobadas`);
+      console.log(`⏭ Ignorado: ${proveedor.nombre} no tiene cotizaciones abiertas en notas aprobadas`);
       return;
     }
 

@@ -107,17 +107,25 @@ check("compras no", (await pedir("POST", "/rubros", { nombre: "Otro" }, T.compra
 const rubroId = rubro.data?.id;
 const conRubro = await pedir("PUT", `/proveedores/${corralon?.id}`, { rubros: [rubroId] }, T.compras);
 check("el proveedor queda con su rubro", conRubro.data?.proveedorRubros?.length === 1);
+// Una nota con dos rubros, cada uno con su proveedor. El teléfono de la
+// ferretería, escrito como lo carga una persona: WhatsApp lo trae como 549...
+const rubro2 = await pedir("POST", "/rubros", { nombre: "Eléctricos de prueba" }, T.admin);
+const rubro2Id = rubro2.data?.id;
+const ferreteria = sinCuit.data;
+await pedir("PUT", `/proveedores/${ferreteria?.id}`, { telefono: "+54 9 385 000-0002", rubros: [rubro2Id] }, T.compras);
 
 console.log("\n── La nota de pedido");
 const items = [
   { rubro_id: rubroId, descripcion: "Arena gruesa", cantidad: 6, unidad: "m3" },
   { rubro_id: rubroId, descripcion: "Piedra 6-20", cantidad: 4, unidad: "m3" },
+  { rubro_id: rubro2Id, descripcion: "Cable 2,5 mm", cantidad: 100, unidad: "m" },
 ];
 check("a una obra cerrada no se le piden materiales", (await pedir("POST", "/notas-pedido", { fecha: "2026-11-29", obra_id: CERRADA, items }, T.jefe)).status === 400);
 check("a una que no existe tampoco", (await pedir("POST", "/notas-pedido", { fecha: "2026-11-29", obra_id: 999999, items }, T.jefe)).status === 400);
 check("compras no crea notas", (await pedir("POST", "/notas-pedido", { fecha: "2026-11-29", obra_id: OBRA, items }, T.compras)).status === 403);
-const nota = await pedir("POST", "/notas-pedido", { fecha: "2026-11-29", obra_id: OBRA, items }, T.jefe);
+const nota = await pedir("POST", "/notas-pedido", { numero: "NP-1999-0001", fecha: "2026-11-29", obra_id: OBRA, items }, T.jefe);
 check("el jefe de obra la crea, numerada", nota.status === 201 && /^NP-\d{4}-\d{4}$/.test(nota.data?.numero || ""), JSON.stringify(nota.data));
+check("el número lo pone el servidor al guardar (el de la pantalla no se usa)", nota.data?.numero !== "NP-1999-0001");
 const id = nota.data?.id;
 check("el otro jefe de obra no la ve", (await pedir("GET", `/notas-pedido/${id}`, null, T.jefe2)).status === 403);
 check("aprobarla en borrador, no", (await pedir("PUT", `/notas-pedido/${id}/aprobar`, {}, T.gestion)).status === 400);
@@ -127,24 +135,108 @@ check("el jefe de obra no la aprueba", (await pedir("PUT", `/notas-pedido/${id}/
 check("control de gestión la ve entre las pendientes", ((await pedir("GET", "/notas-pedido?estado=pendiente_gestion", null, T.gestion)).data || []).some((n) => n.id === id));
 const apr = await pedir("PUT", `/notas-pedido/${id}/aprobar`, { notas_gestion: "OK" }, T.gestion);
 check("control de gestión la aprueba (y arma la solicitud para los proveedores del rubro)", apr.status === 200, JSON.stringify(apr));
+// En las pruebas el WhatsApp no está configurado: la aprobación sale igual y
+// dice a quién no le llegó, para reenviárselo.
+check("la aprobación no se cae si el WhatsApp falla, y dice a quién no le llegó",
+  apr.data?.nota?.estado === "aprobada" && apr.data?.pedidos?.fallidos?.length === 2 && /no está configurado/.test(apr.data?.message || ""), JSON.stringify(apr.data?.pedidos));
+
+console.log("\n── El pedido de cotización espera la respuesta del proveedor");
+const det = await pedir("GET", `/notas-pedido/${id}`, null, T.compras);
+const [i1, i2, i3] = det.data?.items || [];
+const pedidas = (await pedir("GET", `/cotizaciones/nota/${id}`, null, T.compras)).data || [];
+const pendCorralon = pedidas.find((c) => c.proveedor_id === corralon?.id);
+const pendFerreteria = pedidas.find((c) => c.proveedor_id === ferreteria?.id);
+check("queda una cotización pendiente por cada proveedor de los rubros de la nota (antes ninguna: el WhatsApp no tenía dónde cargar)",
+  pedidas.length === 2 && pendCorralon?.estado === "pendiente" && pendFerreteria?.estado === "pendiente", JSON.stringify(pedidas));
+const webhook = (desde, texto) => fetch(API.replace(/\/api$/, "") + `/api/whatsapp/webhook?token=${WEBHOOK}`, {
+  method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data: { from: `${desde}@c.us`, type: "chat", body: texto } }),
+});
+await webhook("5493850000001", "Te hago 10% de descuento pagando contado");
+await webhook("5493850000002", "Entrega en 48 hs, pago a 30 días");
+await new Promise((r) => setTimeout(r, 800));
+const conObs = (await pedir("GET", `/cotizaciones/nota/${id}`, null, T.compras)).data || [];
+check("lo que el proveedor contesta por WhatsApp llega a su cotización",
+  /descuento/.test(conObs.find((c) => c.id === pendCorralon?.id)?.observaciones || ""), JSON.stringify(conObs.map((c) => c.observaciones)));
+check("aunque su teléfono esté cargado con espacios y guiones",
+  /48 hs/.test(conObs.find((c) => c.id === pendFerreteria?.id)?.observaciones || ""), JSON.stringify(conObs.map((c) => c.observaciones)));
+check("reenviar el pedido: el jefe de obra no", (await pedir("POST", `/notas-pedido/${id}/reenviar-pedido`, {}, T.jefe)).status === 403);
+const reenvio = await pedir("POST", `/notas-pedido/${id}/reenviar-pedido`, {}, T.compras);
+check("compras lo reenvía a los que no contestaron", reenvio.status === 200 && reenvio.data?.pedidos?.fallidos?.length === 2, JSON.stringify(reenvio.data));
 
 console.log("\n── Cotización y cuadro comparativo");
-const det = await pedir("GET", `/notas-pedido/${id}`, null, T.compras);
-const [i1, i2] = det.data?.items || [];
 const cot1 = await pedir("POST", `/cotizaciones/nota/${id}`, { proveedor_id: corralon?.id, items: [
   { nota_pedido_item_id: i1?.id, precio_unitario: 1000, total: 6000 }, { nota_pedido_item_id: i2?.id, precio_unitario: 2000, total: 8000 }] }, T.compras);
 check("compras carga la cotización del proveedor", cot1.status === 201 || cot1.status === 200, JSON.stringify(cot1));
-const cot2 = await pedir("POST", `/cotizaciones/nota/${id}`, { proveedor_id: sinCuit.data?.id, items: [
-  { nota_pedido_item_id: i1?.id, precio_unitario: 900, total: 5400 }] }, T.compras);
+check("completa la pendiente, no crea otra", cot1.data?.id === pendCorralon?.id && cot1.data?.estado === "recibida" && cot1.data?.actualizada === true, JSON.stringify(cot1.data));
+const cot2 = await pedir("POST", `/cotizaciones/nota/${id}`, { proveedor_id: ferreteria?.id, items: [
+  { nota_pedido_item_id: i1?.id, precio_unitario: 900, total: 5400 }, { nota_pedido_item_id: i3?.id, precio_unitario: 500, total: 50000 }] }, T.compras);
 check("y la de otro", cot2.status === 201 || cot2.status === 200);
 check("control de gestión no carga cotizaciones", (await pedir("POST", `/cotizaciones/nota/${id}`, { proveedor_id: corralon?.id }, T.gestion)).status === 403);
+check("un precio de un renglón que no es de la nota, no",
+  (await pedir("POST", `/cotizaciones/nota/${id}`, { proveedor_id: corralon?.id, items: [{ nota_pedido_item_id: 999999, precio_unitario: 1 }] }, T.compras)).status === 400);
+check("un proveedor que no existe, no",
+  (await pedir("POST", `/cotizaciones/nota/${id}`, { proveedor_id: 999999, items: [] }, T.compras)).status === 400);
+const corrige = await pedir("PUT", `/cotizaciones/${cot2.data?.id}`, { estado: "adjudicada", nota_pedido_id: 999999, observaciones: "Corregida",
+  items: [{ nota_pedido_item_id: i1?.id, precio_unitario: 900, total: 5400 }, { nota_pedido_item_id: i3?.id, precio_unitario: 500, total: 50000 }] }, T.compras);
+check("corregir una cotización no la pasa a otra nota ni la adjudica por la ventana",
+  corrige.status === 200 && corrige.data?.estado === "recibida" && corrige.data?.nota_pedido_id === id && corrige.data?.observaciones === "Corregida", JSON.stringify(corrige.data));
 const cuadro = await pedir("GET", `/cotizaciones/nota/${id}/cuadro`, null, T.gestion);
 const arena = cuadro.data?.cuadro?.find((c) => c.descripcion === "Arena gruesa");
 check("el cuadro marca el precio más bajo", arena?.precios?.find((p) => p.es_minimo)?.precio_unitario === 900, JSON.stringify(arena));
-const adj = await pedir("PUT", `/cotizaciones/${cot1.data?.id}/adjudicar`, {}, T.compras);
+
+// Antes cada guardado creaba otra cotización: el proveedor salía dos veces y
+// el cuadro podía seguir mostrando el precio viejo.
+const otraVez = await pedir("POST", `/cotizaciones/nota/${id}`, { proveedor_id: corralon?.id, items: [{ nota_pedido_item_id: i1?.id, precio_unitario: 1100, total: 6600 }] }, T.compras);
+const deCorralon = ((await pedir("GET", `/cotizaciones/nota/${id}`, null, T.compras)).data || []).filter((c) => c.proveedor_id === corralon?.id);
+const arena2 = (await pedir("GET", `/cotizaciones/nota/${id}/cuadro`, null, T.gestion)).data?.cuadro?.find((c) => c.descripcion === "Arena gruesa");
+check("guardar los precios otra vez corrige la misma cotización (no crea otra)",
+  otraVez.status === 200 && deCorralon.length === 1 && deCorralon[0].items.length === 2, JSON.stringify(deCorralon));
+check("y el cuadro muestra el precio nuevo", arena2?.precios?.find((p) => p.proveedor_id === corralon?.id)?.precio_unitario === 1100, JSON.stringify(arena2));
+
+console.log("\n── Cada rubro se adjudica por separado");
+check("no se adjudica un rubro que el proveedor no cotizó",
+  (await pedir("PUT", `/cotizaciones/${cot1.data?.id}/adjudicar`, { rubro_id: rubro2Id }, T.compras)).status === 400);
+const adj = await pedir("PUT", `/cotizaciones/${cot1.data?.id}/adjudicar`, { rubro_id: rubroId }, T.compras);
 check("compras adjudica", adj.status === 200);
+const adj2 = await pedir("PUT", `/cotizaciones/${cot2.data?.id}/adjudicar`, { rubro_id: rubro2Id }, T.compras);
+check("y el otro rubro a otro proveedor", adj2.status === 200, JSON.stringify(adj2.data));
 const todasAprob = await pedir("GET", `/cotizaciones/todas-aprobadas?obra_id=${OBRA}`, null, T.compras);
 check("la nota aparece en los cuadros de la obra", todasAprob.status === 200 && JSON.stringify(todasAprob.data).includes(nota.data?.numero));
+const cuadroNota = (todasAprob.data || []).find((n) => n.nota_id === id);
+const adjDe = (rubro) => (cuadroNota?.rubros?.find((r) => r.rubro_id === rubro)?.proveedores || []).filter((p) => p.adjudicado).map((p) => p.id);
+check("adjudicar el segundo rubro no le saca el primero (antes había una sola adjudicación por nota)",
+  JSON.stringify(adjDe(rubroId)) === JSON.stringify([corralon?.id]) && JSON.stringify(adjDe(rubro2Id)) === JSON.stringify([ferreteria?.id]), JSON.stringify(cuadroNota?.rubros));
+check("y ninguno queda esperando respuesta", Array.isArray(cuadroNota?.esperando) && cuadroNota.esperando.length === 0);
+await pedir("PUT", `/cotizaciones/${cot1.data?.id}/adjudicar`, {}, T.compras);
+const cuadroUno = (await pedir("GET", `/cotizaciones/nota/${id}/cuadro`, null, T.gestion)).data?.cuadro || [];
+const adjudicadoEn = (desc) => cuadroUno.find((c) => c.descripcion === desc)?.precios?.find((p) => p.adjudicada)?.proveedor_id;
+check("adjudicar sin rubro es todo lo que ese proveedor cotizó, y nada más",
+  adjudicadoEn("Arena gruesa") === corralon?.id && adjudicadoEn("Cable 2,5 mm") === ferreteria?.id, JSON.stringify(cuadroUno));
+
+console.log("\n── Importar un presupuesto");
+const sinRubro = await pedir("POST", `/cotizaciones/nota/${id}/confirmar-importacion`, { proveedor_id: corralon?.id, items: [{ nota_pedido_item_id: i2?.id, precio_unitario: 2100, total: 8400 }],
+  items_nuevos: [{ descripcion: "Cemento extra", cantidad: 10, unidad: "bolsa", rubro_id: 999999, precio_unitario: 9000 }] }, T.compras);
+const tras = await pedir("GET", `/notas-pedido/${id}`, null, T.compras);
+const piedra = ((await pedir("GET", `/cotizaciones/nota/${id}`, null, T.compras)).data || []).find((c) => c.proveedor_id === corralon?.id)?.items?.find((x) => x.nota_pedido_item_id === i2?.id);
+check("con un artículo nuevo sin rubro válido no guarda nada a medias",
+  sinRubro.status === 400 && tras.data?.items?.length === 3 && Number(piedra?.precio_unitario) === 2000, JSON.stringify({ s: sinRubro.status, n: tras.data?.items?.length, p: piedra?.precio_unitario }));
+const imp = await pedir("POST", `/cotizaciones/nota/${id}/confirmar-importacion`, { proveedor_id: corralon?.id, tiene_iva: true, items: [{ nota_pedido_item_id: i2?.id, precio_unitario: 2100, total: 8400 }],
+  items_nuevos: [{ descripcion: "Cemento extra", cantidad: 10, unidad: "bolsa", rubro_id: rubroId, precio_unitario: 9000 }] }, T.compras);
+const tras2 = await pedir("GET", `/notas-pedido/${id}`, null, T.compras);
+const cemento = tras2.data?.items?.find((x) => x.descripcion === "Cemento extra");
+check("importar completa la cotización que el proveedor ya tenía", imp.status === 200 && imp.data?.id === cot1.data?.id && imp.data?.renglones_nuevos === 1, JSON.stringify(imp.data));
+check("el artículo nuevo queda en la nota, marcado como agregado después de aprobarla", /no estaba en la nota aprobada/.test(cemento?.observaciones || ""), JSON.stringify(cemento));
+
+console.log("\n── El número de la nota");
+const sur = await pedir("POST", "/obras", { nombre: "Obra Sur" }, T.jefe);
+const nA = await pedir("POST", "/notas-pedido", { numero: nota.data?.numero, fecha: "2026-11-30", obra_id: sur.data?.id, items }, T.jefe);
+const nB = await pedir("POST", "/notas-pedido", { numero: nota.data?.numero, fecha: "2026-11-30", obra_id: sur.data?.id, items }, T.jefe);
+const numeros = new Set([nota.data?.numero, nA.data?.numero, nB.data?.numero]);
+check("dos notas pedidas con el mismo número salen con números distintos", nA.status === 201 && nB.status === 201 && numeros.size === 3, JSON.stringify([...numeros]));
+check("el jefe de obra no cambia el número", (await pedir("PUT", `/notas-pedido/${nA.data?.id}`, { numero: "NP-2026-9999" }, T.jefe)).status === 403);
+check("el administrador no le pone el de otra", (await pedir("PUT", `/notas-pedido/${nA.data?.id}`, { numero: nota.data?.numero }, T.admin)).status === 409);
+check("editarla mandando el mismo número, sí", (await pedir("PUT", `/notas-pedido/${nA.data?.id}`, { numero: nA.data?.numero, fecha: "2026-11-30" }, T.jefe)).status === 200);
+check("no se pasa a una obra cerrada", (await pedir("PUT", `/notas-pedido/${nA.data?.id}`, { obra_id: CERRADA }, T.jefe)).status === 400);
 
 console.log("\n── Una obra con notas");
 const conNotas = await pedir("DELETE", `/obras/${OBRA}`, null, T.admin);

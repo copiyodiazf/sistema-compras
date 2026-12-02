@@ -29,6 +29,10 @@
             <span v-if="nota.nota_obra_nombre && !obraId" class="badge badge-gray" style="font-size:0.8rem;">{{ nota.nota_obra_nombre }}</span>
             <span class="badge badge-green">Aprobada</span>
             <span style="font-size:0.82rem; color:var(--color-text-muted);">{{ nota.total_cotizaciones }} cotización(es)</span>
+            <!-- A quiénes se les pidió por WhatsApp y todavía no contestaron. -->
+            <span v-if="(nota.esperando || []).length" class="esperando no-print">
+              Esperando respuesta de: {{ nota.esperando.join(", ") }}
+            </span>
           </div>
 
           <div v-for="(rubro, ri) in nota.rubros" :key="rubro.rubro_id"
@@ -477,8 +481,12 @@ export default {
       if (!Object.keys(porProveedor).length) { this.toast.warning("No hay precios para guardar."); return; }
       this.loadingGuardar = true;
       try {
+        // Cada proveedor tiene una cotización por nota: el servidor completa la
+        // suya con estos precios (antes se creaba otra cada vez). Sin fecha: la
+        // pone el servidor con el día de Argentina (con la de la computadora
+        // en UTC, después de las 21 salía la de mañana).
         for (const [provId, items] of Object.entries(porProveedor)) {
-          await api.post(`/cotizaciones/nota/${notaId}`, { proveedor_id: Number(provId), fecha: new Date().toISOString().split("T")[0], items });
+          await api.post(`/cotizaciones/nota/${notaId}`, { proveedor_id: Number(provId), items });
         }
         this.toast.success("Precios guardados.");
         await this.cargarDatos();
@@ -498,10 +506,12 @@ export default {
       if (!confirm("¿Adjudicar la compra de este rubro al proveedor seleccionado?")) return;
       this.loadingAdjudicacion = true;
       try {
-        await api.put(`/cotizaciones/${cotizacionId}/adjudicar`);
-        this.toast.success("Adjudicación guardada.");
+        // Solo este rubro: antes se adjudicaba la nota entera y se perdía la
+        // adjudicación de los otros rubros.
+        const { data } = await api.put(`/cotizaciones/${cotizacionId}/adjudicar`, { rubro_id: rubroId });
+        this.toast.success(data?.message || "Adjudicación guardada.");
         await this.cargarDatos();
-      } catch { this.toast.error("Error al adjudicar."); }
+      } catch (err) { this.toast.error(err.response?.data?.message || "Error al adjudicar."); }
       finally { this.loadingAdjudicacion = false; }
     },
 
@@ -656,6 +666,7 @@ export default {
 <style scoped>
 .nota-section { margin-bottom: 28px; }
 .nota-header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:12px; padding:10px 14px; background:var(--color-surface-2); border-radius:8px; }
+.esperando { font-size:0.8rem; font-weight:600; color:#b45309; background:#fef3c7; border-radius:999px; padding:3px 10px; }
 .nota-titulo { font-weight:800; font-size:1rem; color:var(--color-accent); }
 .rubro-section { margin-bottom:20px; border:1px solid rgba(var(--accent-rgb),0.12); border-radius:10px; overflow:hidden; }
 .rubro-header { display:flex; align-items:center; gap:10px; padding:10px 14px; background:rgba(var(--accent-rgb),0.04); flex-wrap:wrap; }

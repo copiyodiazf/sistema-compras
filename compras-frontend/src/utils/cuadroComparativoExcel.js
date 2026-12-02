@@ -11,9 +11,10 @@ const VERDE = "FFDCFCE7", VERDE_TEXTO = "FF166534";
 
 /**
  * @param {object} cuadro  lo de GET /cotizaciones/nota/:id/cuadro: { numero, proveedores, cuadro }
- * @param {number|null} adjudicado  el proveedor adjudicado, si lo hay
+ * @param {Set<number>} adjudicados  los proveedores con algún rubro adjudicado
+ *   (cada rubro se adjudica por separado: puede haber más de uno)
  */
-export async function descargarCuadroComparativo(cuadro, adjudicado = null) {
+export async function descargarCuadroComparativo(cuadro, adjudicados = new Set()) {
   const libro = await nuevoLibro();
   const provs = cuadro.proveedores || [];
   const items = cuadro.cuadro || [];
@@ -33,7 +34,7 @@ export async function descargarCuadroComparativo(cuadro, adjudicado = null) {
   provs.forEach((p, k) => {
     const col = 4 + k * 2;
     hoja.mergeCells(FILA_INICIO, col, FILA_INICIO, col + 1);
-    grupo.getCell(col).value = adjudicado === p.id ? `${p.nombre}  ✓ ADJUDICADO` : p.nombre;
+    grupo.getCell(col).value = adjudicados.has(p.id) ? `${p.nombre}  ✓ ADJUDICADO` : p.nombre;
   });
   // Las celdas unidas no se vuelven a escribir: solo se pintan.
   for (let c = 1; c <= N; c++) {
