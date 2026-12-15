@@ -66,13 +66,27 @@ borrador ──(jefe: "Enviar a Compras")──▶ enviada ──(Compras: "Auto
   `<número de nota>-<n>` (`NP-2026-0012-2`); va en el PDF y en el WhatsApp y se
   guarda (no se recalcula), así el que salió impreso sigue sirviendo. Si la nota
   vuelve al jefe, las subnotas se deshacen y se arman de nuevo al reenviarla.
-- **Proveedores por subnota**: de entrada hasta **3** activos del rubro:
-  primero los que tienen teléfono, después los que más subnotas ganaron, y por
-  nombre. Cada uno es una **cotización `por_enviar`**: una por subnota y
-  proveedor (índice único `cotizaciones_subnota_proveedor_unico`).
+- **Proveedores por subnota**: de entrada **5** (`PROVEEDORES_POR_SUBNOTA`;
+  antes 3, José 15/12/2026). Cada uno es una **cotización `por_enviar`**: una
+  por subnota y proveedor (índice único `cotizaciones_subnota_proveedor_unico`).
+  - Primero van los **por defecto del rubro**, en su orden
+    (`proveedores_rubros.por_defecto` y `orden`, migración 2026121501). Van todos,
+    aunque sean más de 5.
+  - Si son menos de 5, se completa con los demás activos del rubro: primero los
+    que tienen teléfono, después los que más subnotas ganaron, y por nombre
+    (`proveedoresPorDefecto` en `utils/subnotas.js`).
+  - Los elige Compras en **Rubros → Proveedores por defecto**
+    (`GET /rubros/:id/proveedores`, `PUT /rubros/:id/por-defecto`, roles `admin` y
+    `compras`). Compras ve Rubros desde entonces; crear, renombrar o dar de baja
+    un rubro sigue siendo del administrador.
+  - Uno de otro rubro elegido como por defecto queda sumado a ese rubro.
+  - Editar un proveedor no le saca la marca: `PUT /proveedores/:id` solo saca los
+    rubros que ya no están y suma los nuevos.
 - **Vista previa de Compras** (nota `enviada`, `VistaPreviaSubnotas.vue`): mover
   un renglón, crear, renombrar o borrar (vacía) una subnota, agregar cualquier
-  proveedor activo o sacar uno, devolverle la nota al jefe con motivo.
+  proveedor activo o sacar uno (sin tope: pueden quedar más o menos de 5),
+  devolverle la nota al jefe con motivo. Todo antes de autorizar: recién ahí
+  salen los pedidos.
 - **Autorizar** (`PUT /notas-pedido/:id/autorizar`, roles `compras` y `admin`):
   cada subnota con renglones y al menos un proveedor; la nota pasa a
   `en_cotizacion`, las cotizaciones a `pendiente` y sale un pedido por subnota ×

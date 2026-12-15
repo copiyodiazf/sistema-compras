@@ -70,6 +70,9 @@ export const useAuthStore = defineStore("auth", {
     canAutorizar: (state) => tiene(state, ["admin", "compras"]),
     canManageProveedores: (state) => tiene(state, ["admin", "compras"]),
     canViewProveedores: (state) => tiene(state, ["admin", "compras", "control_gestion"]),
+    // Rubros: Compras elige los proveedores por defecto de cada uno (15/12/2026);
+    // crear, renombrar o dar de baja un rubro sigue siendo del administrador.
+    canVerRubros: (state) => tiene(state, ["admin", "compras"]),
     canEnterCotizaciones: (state) => tiene(state, ["admin", "compras"]),
     canVerCuadros: (state) => tiene(state, ["admin", "compras", "control_gestion"]),
     // Las obras son de Compras: las dan de alta el administrador y el jefe de obra.

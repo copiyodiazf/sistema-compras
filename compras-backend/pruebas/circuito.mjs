@@ -156,8 +156,8 @@ check("cada subnota con su código <número>-<n> y el nombre del rubro",
   JSON.stringify(vista?.subnotas?.map((s) => [s.codigo, s.nombre])) === JSON.stringify([[`${NUM}-1`, "Áridos de prueba"], [`${NUM}-2`, "Eléctricos de prueba"], [`${NUM}-3`, "Pinturas de prueba"]]), corto(vista?.subnotas));
 check("los renglones de un mismo rubro van juntos", subDe("Arena gruesa")?.id === subDe("Piedra 6-20")?.id && subDe("Arena gruesa")?.items.length === 2);
 const provAridos = subDe("Arena gruesa")?.proveedores?.map((p) => p.nombre) || [];
-check("de entrada, hasta 3 proveedores del rubro: primero los que tienen teléfono (después por nombre)",
-  JSON.stringify(provAridos) === JSON.stringify(["Arenera Alfa", "Barraca Beta", "Corralón Prueba"]), corto(provAridos));
+check("de entrada, hasta 5 proveedores del rubro: primero los que tienen teléfono (después por nombre)",
+  JSON.stringify(provAridos) === JSON.stringify(["Arenera Alfa", "Barraca Beta", "Corralón Prueba", "Áridos Sin Teléfono"]), corto(provAridos));
 check("quedan por enviar", subDe("Arena gruesa")?.proveedores?.every((p) => p.estado === "por_enviar" && p.envio_estado === "sin_enviar"));
 check("un rubro sin proveedores queda con la subnota sin proveedores", subDe("Látex blanco 20 l")?.proveedores?.length === 0);
 
@@ -205,6 +205,7 @@ const otroRubro = await pedir("POST", `/notas-pedido/${id}/subnotas/${S3?.id}/pr
 check("cualquier proveedor activo, aunque no sea del rubro", otroRubro.status === 201, corto(otroRubro));
 check("el mismo dos veces, no", (await pedir("POST", `/notas-pedido/${id}/subnotas/${S4?.id}/proveedores`, { proveedor_id: corralon?.id }, T.compras)).status === 409);
 check("se saca un proveedor", (await pedir("DELETE", `/notas-pedido/${id}/subnotas/${S1?.id}/proveedores/${beta?.id}`, null, T.compras)).status === 200);
+check("y otro: pueden quedar menos de los propuestos", (await pedir("DELETE", `/notas-pedido/${id}/subnotas/${S1?.id}/proveedores/${sinTel?.id}`, null, T.compras)).status === 200);
 vista = await verSub();
 check("la subnota de la arena queda con los dos que siguen", JSON.stringify(subDe("Arena gruesa")?.proveedores?.map((p) => p.nombre)) === JSON.stringify(["Arenera Alfa", "Corralón Prueba"]));
 
@@ -374,7 +375,43 @@ const otra = await pedir("POST", "/notas-pedido", { fecha: "2026-12-02", obra_id
 await pedir("PUT", `/notas-pedido/${otra.data?.id}/enviar`, {}, T.jefe);
 const vo = (await pedir("GET", `/notas-pedido/${otra.data?.id}/subnotas`, null, T.compras)).data;
 check("Corralón (ganó dos subnotas) primero, después los demás con teléfono, por nombre",
-  JSON.stringify(vo?.subnotas?.[0]?.proveedores?.map((p) => p.nombre)) === JSON.stringify(["Corralón Prueba", "Arenera Alfa", "Barraca Beta"]), corto(vo?.subnotas?.[0]?.proveedores));
+  JSON.stringify(vo?.subnotas?.[0]?.proveedores?.map((p) => p.nombre)) === JSON.stringify(["Corralón Prueba", "Arenera Alfa", "Barraca Beta", "Áridos Sin Teléfono"]), corto(vo?.subnotas?.[0]?.proveedores));
+
+console.log("\n── Los proveedores por defecto de cada rubro (José, 15/12/2026)");
+// Con su propia obra: las notas de esta parte no cuentan en las de Obra Norte.
+const OBRA_RUBROS = (await pedir("POST", "/obras", { nombre: "Obra de los rubros" }, T.admin)).data?.id;
+const propuestosDe = async () => {
+  const n = await pedir("POST", "/notas-pedido", { fecha: "2026-12-03", obra_id: OBRA_RUBROS, items: [{ rubro_id: ARIDOS, descripcion: "Ripio", cantidad: 2, unidad: "m3" }] }, T.jefe);
+  await pedir("PUT", `/notas-pedido/${n.data?.id}/enviar`, {}, T.jefe);
+  return ((await pedir("GET", `/notas-pedido/${n.data?.id}/subnotas`, null, T.compras)).data?.subnotas?.[0]?.proveedores || []).map((p) => p.nombre);
+};
+let rp = await pedir("GET", `/rubros/${ARIDOS}/proveedores`, null, T.compras);
+check("compras ve los proveedores del rubro y a quiénes se les pediría hoy",
+  rp.status === 200 && rp.data?.cantidad_por_subnota === 5 && rp.data?.proveedores?.length === 4 && rp.data?.propuestos?.[0]?.nombre === "Corralón Prueba", corto(rp.data));
+check("el jefe de obra no", (await pedir("GET", `/rubros/${ARIDOS}/proveedores`, null, T.jefe)).status === 403);
+check("control de gestión no los elige", (await pedir("PUT", `/rubros/${ARIDOS}/por-defecto`, { proveedores: [beta?.id] }, T.gestion)).status === 403);
+check("el mismo dos veces, no", (await pedir("PUT", `/rubros/${ARIDOS}/por-defecto`, { proveedores: [beta?.id, beta?.id] }, T.compras)).status === 400);
+let pd = await pedir("PUT", `/rubros/${ARIDOS}/por-defecto`, { proveedores: [beta?.id, sinTel?.id] }, T.compras);
+check("compras elige dos por defecto, en su orden", pd.status === 200 && JSON.stringify(pd.data?.proveedores?.filter((p) => p.por_defecto).map((p) => p.nombre)) === JSON.stringify(["Barraca Beta", "Áridos Sin Teléfono"]), corto(pd.data));
+check("el listado de rubros cuenta los por defecto", ((await pedir("GET", "/rubros", null, T.compras)).data || []).find((r) => r.id === ARIDOS)?.proveedores_por_defecto === 2);
+check("van primero los elegidos, en su orden, y se completa con los demás del rubro",
+  JSON.stringify(await propuestosDe()) === JSON.stringify(["Barraca Beta", "Áridos Sin Teléfono", "Corralón Prueba", "Arenera Alfa"]));
+const mas = [];
+for (const n of ["Cantera Uno", "Cantera Dos", "Cantera Tres"]) mas.push((await pedir("POST", "/proveedores", { nombre: n, telefono: `38540000${mas.length + 10}`, rubros: [ARIDOS] }, T.compras)).data);
+check("con más proveedores en el rubro, se completa solo hasta 5", (await propuestosDe()).length === 5);
+await pedir("PUT", `/proveedores/${beta?.id}`, { nombre: "Barraca Beta", rubros: [ARIDOS, PINTURAS] }, T.compras);
+rp = await pedir("GET", `/rubros/${ARIDOS}/proveedores`, null, T.compras);
+check("editar un proveedor no le saca la marca de por defecto", rp.data?.proveedores?.find((p) => p.id === beta?.id)?.por_defecto === true, corto(rp.data?.proveedores));
+const seis = [mas[2]?.id, mas[1]?.id, mas[0]?.id, beta?.id, alfa?.id, ferreteria?.id];
+pd = await pedir("PUT", `/rubros/${ARIDOS}/por-defecto`, { proveedores: seis }, T.compras);
+check("se pueden elegir más de 5 (uno de otro rubro queda sumado al rubro)", pd.status === 200 && pd.data?.proveedores?.some((p) => p.id === ferreteria?.id && p.por_defecto), corto(pd.data));
+check("y se les pide a todos los elegidos, en su orden",
+  JSON.stringify(await propuestosDe()) === JSON.stringify(["Cantera Tres", "Cantera Dos", "Cantera Uno", "Barraca Beta", "Arenera Alfa", "Ferretería sin CUIT"]));
+await pedir("DELETE", `/proveedores/${mas[0]?.id}`, null, T.admin);
+check("uno dado de baja no se elige", (await pedir("PUT", `/rubros/${ARIDOS}/por-defecto`, { proveedores: [mas[0]?.id] }, T.compras)).status === 400);
+check("ni se le pide cotización aunque haya quedado marcado", !(await propuestosDe()).includes("Cantera Uno"));
+pd = await pedir("PUT", `/rubros/${ARIDOS}/por-defecto`, { proveedores: [] }, T.compras);
+check("sin ninguno elegido, vuelve a proponer 5 por teléfono y lo ganado", pd.status === 200 && pd.data?.propuestos?.length === 5 && !pd.data?.proveedores?.some((p) => p.por_defecto), corto(pd.data));
 
 console.log("\n── El número de la nota");
 const sur = await pedir("POST", "/obras", { nombre: "Obra Sur" }, T.jefe);

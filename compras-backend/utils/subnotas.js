@@ -11,19 +11,22 @@ import ProveedorRubro from "../models/ProveedorRubro.js";
 import Rubro from "../models/Rubro.js";
 import { hoyArgentina } from "./fechas.js";
 
-// Cuántos proveedores se le proponen a cada subnota de entrada. Compras puede
-// sacar o agregar (cualquier proveedor activo) antes de autorizar.
-export const PROVEEDORES_POR_SUBNOTA = 3;
+// Cuántos proveedores se le proponen a cada subnota de entrada: 5 (José,
+// 15/12/2026; antes 3). Es una propuesta: Compras saca o agrega (cualquier
+// proveedor activo, los que quiera) en la vista previa, antes de autorizar.
+export const PROVEEDORES_POR_SUBNOTA = 5;
 
 /** El código de la subnota n de una nota: "NP-2026-0012" + 2 → "NP-2026-0012-2". */
 export const codigoSubnota = (numeroNota, n) => `${numeroNota}-${n}`;
 
 /**
- * Los proveedores que se le proponen a un rubro, hasta `limite`:
- *   1. los activos de ese rubro;
- *   2. primero los que tienen teléfono (a los otros no les llega el WhatsApp);
- *   3. después los que más subnotas ganaron (los que ya trabajan con la empresa);
- *   4. y a igualdad, por nombre.
+ * Los proveedores que se le proponen a un rubro:
+ *   1. los POR DEFECTO de ese rubro (Rubros → Proveedores por defecto), en su
+ *      orden: Compras define quiénes son. Van todos, aunque sean más de `limite`;
+ *   2. si son menos de `limite`, se completa con los demás activos del rubro:
+ *      primero los que tienen teléfono (a los otros no les llega el WhatsApp),
+ *      después los que más subnotas ganaron (los que ya trabajan con la empresa)
+ *      y a igualdad, por nombre.
  */
 export async function proveedoresPorDefecto(rubroId, { transaction, limite = PROVEEDORES_POR_SUBNOTA } = {}) {
   if (!rubroId) return [];
@@ -32,19 +35,26 @@ export async function proveedoresPorDefecto(rubroId, { transaction, limite = PRO
     include: [{ model: Proveedor, as: "proveedor", where: { activo: true } }],
     transaction,
   });
-  const proveedores = relaciones.map((r) => r.proveedor).filter(Boolean);
-  if (!proveedores.length) return [];
+  const vivas = relaciones.filter((r) => r.proveedor);
+  if (!vivas.length) return [];
+  const elegidos = vivas.filter((r) => r.por_defecto)
+    .sort((a, b) => (a.orden ?? 1e9) - (b.orden ?? 1e9) || String(a.proveedor.nombre).localeCompare(String(b.proveedor.nombre), "es"))
+    .map((r) => r.proveedor);
+  if (elegidos.length >= limite) return elegidos;
+  const resto = vivas.filter((r) => !r.por_defecto).map((r) => r.proveedor);
+  if (!resto.length) return elegidos;
   const filas = await sequelize.query(
     "SELECT proveedor_id, COUNT(*) AS n FROM cotizaciones WHERE estado = 'adjudicada' AND proveedor_id IN (:ids) GROUP BY proveedor_id",
-    { replacements: { ids: proveedores.map((p) => p.id) }, type: QueryTypes.SELECT, transaction }
+    { replacements: { ids: resto.map((p) => p.id) }, type: QueryTypes.SELECT, transaction }
   );
   const ganadas = new Map(filas.map((f) => [Number(f.proveedor_id), Number(f.n)]));
   const conTelefono = (p) => (String(p.telefono || "").replace(/\D/g, "").length >= 8 ? 1 : 0);
-  return proveedores
+  const completan = resto
     .sort((a, b) => conTelefono(b) - conTelefono(a)
       || (ganadas.get(b.id) || 0) - (ganadas.get(a.id) || 0)
       || String(a.nombre).localeCompare(String(b.nombre), "es"))
-    .slice(0, limite);
+    .slice(0, limite - elegidos.length);
+  return [...elegidos, ...completan];
 }
 
 /** Borra las subnotas de una nota que todavía no se mandó, y sus proveedores elegidos. */

@@ -72,7 +72,7 @@ function arrancar() {
 console.log("\n── Primer arranque del servidor nuevo");
 const uno = await arrancar();
 check("arranca", uno.arranco, uno.salida.slice(-1500));
-check("y aplica la migración del circuito nuevo", /Aplicando 1 migración/.test(uno.salida), uno.salida.slice(-800));
+check("y aplica las migraciones que le faltan (el circuito nuevo y los proveedores por defecto)", /Aplicando 2 migración/.test(uno.salida), uno.salida.slice(-800));
 
 const tipo = async (tabla, col) => (await q(`SHOW COLUMNS FROM \`${tabla}\` LIKE ?`, [col]))[0]?.Type || "";
 check("la nota tiene los estados nuevos", (await tipo("notas_pedido", "estado")) === "enum('borrador','enviada','en_cotizacion','cerrada','rechazada')", await tipo("notas_pedido", "estado"));

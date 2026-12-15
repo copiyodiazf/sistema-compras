@@ -1,6 +1,7 @@
 <template>
   <!-- Lo que ve Compras cuando le llega una nota: el sistema ya la dividió en
-       subnotas por rubro, cada una con hasta 3 proveedores propuestos. Antes de
+       subnotas por rubro, cada una con hasta 5 proveedores propuestos: los por
+       defecto del rubro (Rubros) y, si son menos, otros del rubro. Antes de
        autorizar se puede mover un renglón, crear o renombrar una subnota,
        borrar una vacía, agregar o sacar proveedores, o devolverle la nota al
        jefe de obra. Al autorizar sale un pedido por subnota y proveedor. -->
@@ -8,7 +9,7 @@
     <div class="card cabeza">
       <div>
         <div class="titulo"><i class="fas fa-layer-group"></i> Revisá los pedidos antes de mandarlos</div>
-        <p class="ayuda">Cada subnota se le pide a sus proveedores con su propio código y su PDF. Podés mover renglones, agregar o sacar proveedores, o devolverle la nota al jefe de obra.</p>
+        <p class="ayuda">Cada subnota se le pide a sus proveedores con su propio código y su PDF. De entrada van hasta 5 por subnota: los por defecto de su rubro. Podés mover renglones, agregar o sacar proveedores (los que quieras), o devolverle la nota al jefe de obra.</p>
       </div>
     </div>
 

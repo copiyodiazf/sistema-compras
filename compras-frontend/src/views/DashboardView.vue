@@ -95,7 +95,7 @@ export default {
         { texto: "Obras", icono: "fa-hard-hat", ruta: "Obras", clase: "btn-ingresos", ver: a.canManageObras },
         { texto: "Proveedores", icono: "fa-truck", ruta: "Proveedores", clase: "btn-proveedores", ver: a.canViewProveedores },
         { texto: "Glosario", icono: "fa-book", ruta: "Glosario", clase: "btn-info", ver: a.canManageGlosario },
-        { texto: "Rubros", icono: "fa-tags", ruta: "Rubros", clase: "btn-admin", ver: a.isAdmin },
+        { texto: "Rubros", icono: "fa-tags", ruta: "Rubros", clase: "btn-admin", ver: a.canVerRubros },
         { texto: "Usuarios", icono: "fa-users", ruta: "CrearUsuario", clase: "btn-user", ver: a.isAdmin },
       ].filter((b) => b.ver);
     },

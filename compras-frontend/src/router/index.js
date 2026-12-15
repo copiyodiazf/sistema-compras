@@ -56,7 +56,7 @@ const routes = [
       // ── Listados ─────────────────────────────────────────────────────────
       { path: "obras", name: "Obras", component: ObrasView, meta: { requiresAuth: true, requiresRole: "canManageObras" } },
       { path: "proveedores", name: "Proveedores", component: ProveedoresView, meta: { requiresAuth: true, requiresRole: "canViewProveedores" } },
-      { path: "rubros", name: "Rubros", component: RubrosView, meta: { requiresAuth: true, requiresRole: "isAdmin" } },
+      { path: "rubros", name: "Rubros", component: RubrosView, meta: { requiresAuth: true, requiresRole: "canVerRubros" } },
       { path: "glosario", name: "Glosario", component: GlosarioView, meta: { requiresAuth: true, requiresRole: "canManageGlosario" } },
     ],
   },

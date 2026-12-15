@@ -136,11 +136,17 @@ router.put(
       if (datos.nombre !== undefined) datos.nombre = String(datos.nombre).trim();
       await proveedor.update(datos);
 
-      // Reemplazar rubros si se proporcionan
+      // Los rubros, si vienen: se sacan los que ya no están y se suman los
+      // nuevos. Los que quedan no se tocan, así conservan si son "por defecto"
+      // del rubro y su orden (Rubros → Proveedores por defecto). Antes se
+      // borraban todos y se volvían a crear.
       if (Array.isArray(rubros)) {
-        await ProveedorRubro.destroy({ where: { proveedor_id: proveedor.id } });
-        for (const rubro_id of rubros) {
-          await ProveedorRubro.create({ proveedor_id: proveedor.id, rubro_id });
+        const pedidos = [...new Set(rubros.map(Number).filter((n) => n > 0))];
+        const actuales = await ProveedorRubro.findAll({ where: { proveedor_id: proveedor.id } });
+        for (const r of actuales) if (!pedidos.includes(Number(r.rubro_id))) await r.destroy();
+        const tiene = new Set(actuales.map((r) => Number(r.rubro_id)));
+        for (const rubro_id of pedidos) {
+          if (!tiene.has(rubro_id)) await ProveedorRubro.create({ proveedor_id: proveedor.id, rubro_id });
         }
       }
 
