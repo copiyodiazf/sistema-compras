@@ -10,8 +10,9 @@
         </div>
       </div>
       <p class="ayuda-prov">
-        Los proveedores de Compras: con su rubro y su teléfono de WhatsApp, a cada uno le llega
-        la solicitud de cotización de los materiales de su rubro cuando se aprueba una nota.
+        Los proveedores de Compras: con su rubro y sus teléfonos de WhatsApp, a cada uno le llega
+        la solicitud de cotización de los materiales de su rubro cuando se aprueba una nota. El pedido sale
+        al teléfono <strong>principal</strong> y la respuesta se reconoce venga de cualquiera de sus teléfonos.
       </p>
       <input v-if="proveedores.length" type="text" v-model="buscar" class="buscar-prov"
              placeholder="Buscar por nombre o CUIT…" />
@@ -33,9 +34,17 @@
             <td>{{ p.nombre }}</td>
             <td>
               <span v-if="p.cuit" style="font-variant-numeric: tabular-nums;">{{ formatoCuit(p.cuit) }}</span>
-              <span v-else style="color:var(--color-text-muted);" title="Sin CUIT no se comparte con la otra empresa">sin CUIT</span>
+              <span v-else style="color:var(--color-text-muted);" title="Sin CUIT no se cruza contra ARCA">sin CUIT</span>
             </td>
-            <td>{{ p.telefono || '—' }}</td>
+            <td>
+              <template v-if="(p.contactos || []).length">
+                {{ p.contactos[0].telefono }}<small v-if="p.contactos[0].nombre" class="tel-nombre"> ({{ p.contactos[0].nombre }})</small>
+                <small v-if="p.contactos.length > 1" class="tel-mas" :title="p.contactos.slice(1).map((c) => (c.nombre ? c.nombre + ': ' : '') + c.telefono).join('\n')">
+                  + {{ p.contactos.length - 1 }} más
+                </small>
+              </template>
+              <template v-else>—</template>
+            </td>
             <td>{{ p.email || '—' }}</td>
             <td>
               <span v-if="getRubros(p).length" class="rubros-list">
@@ -78,12 +87,25 @@
             <label>CUIT</label>
             <input type="text" v-model="form.cuit" placeholder="20-12345678-9" />
             <small style="color:var(--color-text-muted);">
-              Con CUIT el proveedor se comparte con la otra empresa y se cruza contra ARCA.
+              Con CUIT el proveedor se cruza contra ARCA y no se carga dos veces.
             </small>
           </div>
+          <!-- Varios teléfonos por proveedor (José, 15/12/2026): el pedido sale
+               al principal; la respuesta se reconoce de cualquiera. -->
           <div class="form-group">
-            <label>Teléfono WhatsApp</label>
-            <input type="text" v-model="form.telefono" placeholder="Ej: 5491112345678" />
+            <label>Teléfonos de WhatsApp</label>
+            <div v-for="(c, i) in form.contactos" :key="i" class="tel-fila">
+              <label class="tel-principal" title="A este le sale el pedido de cotización">
+                <input type="radio" name="principal" :checked="c.principal" @change="hacerPrincipal(i)" /> principal
+              </label>
+              <input type="text" v-model="c.nombre" placeholder="Quién (ej: Gimena)" class="tel-quien" />
+              <input type="text" v-model="c.telefono" placeholder="Ej: 385 412-3456" class="tel-numero" />
+              <button type="button" class="tel-quitar" title="Sacar este teléfono" @click="quitarTelefono(i)">✕</button>
+            </div>
+            <button type="button" class="tel-agregar" @click="agregarTelefono">+ Agregar teléfono</button>
+            <small style="color:var(--color-text-muted); display:block;">
+              El pedido de cotización sale al principal. Si contesta desde otro de estos teléfonos, el sistema igual sabe que es este proveedor.
+            </small>
           </div>
           <div class="form-group">
             <label>Email</label>
@@ -129,7 +151,7 @@ export default {
       loading: false,
       modalOpen: false,
       editingId: null,
-      form: { nombre: "", cuit: "", telefono: "", email: "", rubros: [] },
+      form: { nombre: "", cuit: "", contactos: [], email: "", rubros: [] },
       buscar: "",
     };
   },
@@ -163,14 +185,23 @@ export default {
         ? {
             nombre: proveedor.nombre,
             cuit: proveedor.cuit ? formatoCuit(proveedor.cuit) : "",
-            telefono: proveedor.telefono || "",
+            contactos: (proveedor.contactos || []).map((c) => ({ nombre: c.nombre || "", telefono: c.telefono, principal: !!c.principal })),
             email: proveedor.email || "",
             rubros: (proveedor.proveedorRubros || []).map((pr) => pr.rubro_id),
           }
-        : { nombre: "", cuit: "", telefono: "", email: "", rubros: [] };
+        : { nombre: "", cuit: "", contactos: [], email: "", rubros: [] };
+      if (!this.form.contactos.length) this.agregarTelefono();
       this.modalOpen = true;
     },
     cerrarModal() { this.modalOpen = false; },
+    agregarTelefono() {
+      this.form.contactos.push({ nombre: "", telefono: "", principal: !this.form.contactos.some((c) => c.principal) });
+    },
+    quitarTelefono(i) {
+      const [c] = this.form.contactos.splice(i, 1);
+      if (c?.principal && this.form.contactos.length) this.form.contactos[0].principal = true;
+    },
+    hacerPrincipal(i) { this.form.contactos.forEach((c, j) => { c.principal = j === i; }); },
     async guardar() {
       if (!this.form.nombre.trim()) {
         this.toast.warning("El nombre es requerido.");
@@ -180,17 +211,20 @@ export default {
         this.toast.warning("El CUIT no es válido: revisá los 11 números (el último es un dígito verificador).");
         return;
       }
-      if (this.form.telefono && !/^549\d{10}$/.test(this.form.telefono)) {
-        this.toast.warning("El teléfono debe tener formato internacional: 549 + 10 dígitos (ej: 5493851234567).");
+      // Cada número lo revisa el servidor (que sea un WhatsApp y que no sea de otro proveedor).
+      const contactos = this.form.contactos.filter((c) => String(c.telefono || "").trim());
+      if (contactos.some((c) => String(c.telefono).replace(/\D/g, "").length < 10)) {
+        this.toast.warning("Cada teléfono va con la característica: al menos 10 números (ej: 385 412-3456).");
         return;
       }
       this.loading = true;
       try {
+        const datos = { ...this.form, contactos };
         if (this.editingId) {
-          await api.put(`/proveedores/${this.editingId}`, this.form);
+          await api.put(`/proveedores/${this.editingId}`, datos);
           this.toast.success("Proveedor actualizado.");
         } else {
-          await api.post("/proveedores", this.form);
+          await api.post("/proveedores", datos);
           this.toast.success("Proveedor creado.");
         }
         olvidarProveedores();
@@ -239,6 +273,15 @@ export default {
   cursor: pointer;
   white-space: nowrap;
 }
+.tel-fila { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; flex-wrap: wrap; }
+.tel-principal { display: inline-flex; gap: 4px; align-items: center; font-size: 0.8rem; color: var(--color-text-muted); cursor: pointer; white-space: nowrap; }
+.tel-principal input { width: auto; }
+.tel-quien { flex: 1 1 110px; min-width: 0; }
+.tel-numero { flex: 1 1 150px; min-width: 0; }
+.tel-quitar { border: none; background: #fee2e2; color: #b91c1c; border-radius: 6px; padding: 5px 9px; cursor: pointer; }
+.tel-agregar { border: none; background: none; color: var(--color-accent); cursor: pointer; font-size: 0.85rem; padding: 2px 0 6px; }
+.tel-nombre { color: var(--color-text-muted); }
+.tel-mas { display: block; color: var(--color-accent); font-size: 0.76rem; cursor: help; }
 .rubros-list {
   font-size: 0.82rem;
   color: var(--color-text-muted);

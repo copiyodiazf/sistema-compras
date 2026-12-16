@@ -82,6 +82,21 @@ borrador ──(jefe: "Enviar a Compras")──▶ enviada ──(Compras: "Auto
   - Uno de otro rubro elegido como por defecto queda sumado a ese rubro.
   - Editar un proveedor no le saca la marca: `PUT /proveedores/:id` solo saca los
     rubros que ya no están y suma los nuevos.
+- **Varios teléfonos por proveedor** (José, 15/12/2026; `proveedor_contactos`,
+  `models/ProveedorContacto.js`, `utils/contactosProveedor.js`, migración 2026121502):
+  - Cada teléfono tiene un nombre (Gimena, Logística) y uno es el **principal**.
+  - **El pedido sale al principal.** `proveedores.telefono` guarda su número, y lo
+    siguen usando el envío, el link para mandar a mano y el orden de los propuestos.
+  - **La respuesta se reconoce de cualquiera** (`proveedorPorTelefono` en
+    `utils/respuestas.js`). Se compara el número de WhatsApp normalizado
+    (`claveTelefono`): con los últimos 10 dígitos a secas, "0385 15 688-6705" no
+    coincidía con 5493856886705.
+  - Un mismo WhatsApp no puede ser de dos proveedores activos (409).
+  - La API acepta `contactos: [{ nombre, telefono, principal }]`. El `telefono`
+    suelto sigue andando:
+    - si ya es uno de los teléfonos del proveedor, ese pasa a ser el principal;
+    - si no, el principal cambia de número y los demás quedan.
+  - La migración pasó el teléfono que tenía cada proveedor a su contacto principal.
 - **Vista previa de Compras** (nota `enviada`, `VistaPreviaSubnotas.vue`): mover
   un renglón, crear, renombrar o borrar (vacía) una subnota, agregar cualquier
   proveedor activo o sacar uno (sin tope: pueden quedar más o menos de 5),

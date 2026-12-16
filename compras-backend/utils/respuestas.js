@@ -19,18 +19,30 @@ import NotaPedido from "../models/NotaPedido.js";
 import NotaPedidoItem from "../models/NotaPedidoItem.js";
 import Subnota from "../models/Subnota.js";
 import Proveedor from "../models/Proveedor.js";
+import ProveedorContacto from "../models/ProveedorContacto.js";
 import { sequelize } from "../database.js";
 import { leerPresupuesto } from "./leerPresupuesto.js";
 import { aplicarLectura, juntarObservaciones } from "./cotizaciones.js";
 import { diezDigitos } from "./whatsappMeta.js";
 import { avisarACompras } from "./avisos.js";
+import { claveTelefono } from "./contactosProveedor.js";
 
-/** El proveedor activo con ese teléfono, comparando los últimos 10 dígitos. */
+/**
+ * El proveedor activo con ese teléfono, comparando los últimos 10 dígitos. Vale
+ * cualquiera de sus teléfonos, no solo el principal (15/12/2026): en Lo Bruno el
+ * pedido le llega a Gimena, pero puede contestar Analía desde su celular.
+ */
 export async function proveedorPorTelefono(telefono) {
-  const clave = diezDigitos(telefono);
-  if (clave.length < 8) return null;
-  const candidatos = await Proveedor.findAll({ where: { activo: true, telefono: { [Op.like]: `%${clave.slice(-4)}%` } } });
-  return candidatos.find((p) => diezDigitos(p.telefono) === clave) || null;
+  if (diezDigitos(telefono).length < 8) return null;
+  // Se compara el número de WhatsApp entero: "0385 15 688-6705" es el mismo
+  // que escribe desde 5493856886705 (los últimos 10 dígitos a secas no lo ven).
+  const clave = claveTelefono(telefono);
+  const contactos = await ProveedorContacto.findAll({ include: [{ model: Proveedor, as: "proveedor", where: { activo: true } }] });
+  const contacto = contactos.find((c) => claveTelefono(c.telefono) === clave);
+  if (contacto) return contacto.proveedor;
+  // Los cargados antes de los contactos tienen el teléfono solo en el proveedor.
+  const candidatos = await Proveedor.findAll({ where: { activo: true, telefono: { [Op.ne]: null } } });
+  return candidatos.find((p) => claveTelefono(p.telefono) === clave) || null;
 }
 
 const conTodo = [

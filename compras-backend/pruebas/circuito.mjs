@@ -107,6 +107,34 @@ check("no hay listado para compartir con Costos", (await pedir("GET", "/proveedo
 check("ni nada que traer de Costos", (await pedir("POST", "/proveedores/sincronizar", null, T.compras)).status === 404);
 const corralon = alta.data, ferreteria = sinCuit.data;
 
+console.log("\n── Varios teléfonos por proveedor (José, 15/12/2026)");
+const lb = await pedir("POST", "/proveedores", { nombre: "Lo Bruno Prueba", contactos: [
+  { nombre: "Gimena", telefono: "+54 9 3855 23-7200", principal: true }, { nombre: "Analía", telefono: "3856886705" },
+] }, T.compras);
+check("un proveedor se da de alta con dos teléfonos, el principal primero",
+  lb.status === 201 && lb.data?.contactos?.length === 2 && lb.data.contactos[0].nombre === "Gimena" && lb.data.contactos[0].principal === true, corto(lb.data));
+check("y el principal queda como el teléfono del proveedor (a ese le sale el pedido)", lb.data?.telefono === "+54 9 3855 23-7200", corto(lb.data?.telefono));
+const otroConEse = await pedir("POST", "/proveedores", { nombre: "Otro", contactos: [{ telefono: "0385 15 688-6705" }] }, T.compras);
+check("el mismo WhatsApp no puede ser de dos proveedores (aunque esté escrito distinto)", otroConEse.status === 409 && /Lo Bruno Prueba/.test(otroConEse.data?.message || ""), corto(otroConEse));
+check("ni el de un proveedor cargado antes (su teléfono suelto)", (await pedir("POST", "/proveedores", { nombre: "Otro", telefono: "5493850000001" }, T.compras)).status === 409);
+check("un número que no es de WhatsApp, no", (await pedir("POST", "/proveedores", { nombre: "Otro", contactos: [{ telefono: "123" }] }, T.compras)).status === 400);
+check("el mismo dos veces en la lista, no", (await pedir("PUT", `/proveedores/${lb.data?.id}`, { contactos: [{ telefono: "3856886705" }, { telefono: "+5493856886705" }] }, T.compras)).status === 400);
+let lb2 = await pedir("PUT", `/proveedores/${lb.data?.id}`, { contactos: [
+  { nombre: "Gimena", telefono: "+54 9 3855 23-7200" }, { nombre: "Analía", telefono: "3856886705", principal: true }, { nombre: "Logística", telefono: "3854891024" },
+] }, T.compras);
+check("se cambia el principal y se suma otro", lb2.status === 200 && lb2.data?.telefono === "3856886705" && lb2.data?.contactos?.length === 3 && lb2.data.contactos[0].nombre === "Analía", corto(lb2.data));
+lb2 = await pedir("PUT", `/proveedores/${lb.data?.id}`, { telefono: "3855237200" }, T.compras);
+check("con el teléfono suelto (como antes): si ya es uno de sus teléfonos, ese pasa a ser el principal",
+  lb2.status === 200 && lb2.data?.telefono === "+54 9 3855 23-7200" && lb2.data?.contactos?.length === 3 && lb2.data.contactos[0].nombre === "Gimena" && lb2.data.contactos.filter((c) => c.principal).length === 1, corto(lb2.data?.contactos));
+lb2 = await pedir("PUT", `/proveedores/${lb.data?.id}`, { telefono: "3855000999" }, T.compras);
+check("y si es otro, el principal cambia de número (con su nombre) y los demás quedan",
+  lb2.status === 200 && lb2.data?.telefono === "3855000999" && lb2.data?.contactos?.length === 3 && lb2.data.contactos[0].nombre === "Gimena", corto(lb2.data?.contactos));
+lb2 = await pedir("PUT", `/proveedores/${lb.data?.id}`, { nombre: "Lo Bruno Prueba S.A." }, T.compras);
+check("corregir otra cosa no toca los teléfonos", lb2.data?.contactos?.length === 3 && lb2.data?.telefono === "3855000999", corto(lb2.data));
+const listaProv = (await pedir("GET", "/proveedores", null, T.compras)).data || [];
+check("el listado trae los teléfonos de cada uno (y uno de antes, su teléfono como principal)",
+  listaProv.find((p) => p.id === lb.data?.id)?.contactos?.length === 3 && listaProv.find((p) => p.id === corralon?.id)?.contactos?.[0]?.principal === true, corto(listaProv.find((p) => p.id === corralon?.id)));
+
 console.log("\n── Rubros");
 const rubro = await pedir("POST", "/rubros", { nombre: "Áridos de prueba" }, T.admin);
 check("el administrador crea un rubro", rubro.status === 201 || rubro.status === 200, corto(rubro));

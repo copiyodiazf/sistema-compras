@@ -7,6 +7,7 @@ import Usuario from "./Usuario.js";
 import Proveedor from "./Proveedor.js";
 import Rubro from "./Rubro.js";
 import ProveedorRubro from "./ProveedorRubro.js";
+import ProveedorContacto from "./ProveedorContacto.js";
 import NotaPedido from "./NotaPedido.js";
 import NotaPedidoItem from "./NotaPedidoItem.js";
 import Subnota from "./Subnota.js";
@@ -37,6 +38,10 @@ Proveedor.hasMany(ProveedorRubro, { foreignKey: "proveedor_id", as: "proveedorRu
 ProveedorRubro.belongsTo(Proveedor, { foreignKey: "proveedor_id", as: "proveedor" });
 Rubro.hasMany(ProveedorRubro, { foreignKey: "rubro_id", as: "proveedorRubros" });
 ProveedorRubro.belongsTo(Rubro, { foreignKey: "rubro_id", as: "rubro" });
+
+// Proveedor — sus teléfonos de WhatsApp (1:N; 15/12/2026). Uno es el principal.
+Proveedor.hasMany(ProveedorContacto, { foreignKey: "proveedor_id", as: "contactos" });
+ProveedorContacto.belongsTo(Proveedor, { foreignKey: "proveedor_id", as: "proveedor" });
 
 // Las subnotas (models/Subnota.js). Sin restricciones en la base, a propósito:
 // las columnas nuevas de las tablas que ya existían las agrega una migración

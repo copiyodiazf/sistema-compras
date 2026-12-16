@@ -191,6 +191,16 @@ const cuadro = (await pedir("GET", `/cotizaciones/nota/${nota?.id}/cuadros`, nul
 const fer = cuadro?.subnotas?.find((s) => s.id === S2?.id)?.proveedores?.find((x) => x.cotizacion_id === CF);
 check("y el cuadro muestra que bajó (ronda 2)", fer?.ronda === 2 && fer?.cambio?.antes === 72600 && fer?.cambio?.ahora === 66550, corto(fer?.cambio));
 
+console.log("\n── Contesta otro teléfono del mismo proveedor (15/12/2026)");
+const conDos = await pedir("PUT", `/proveedores/${corralon?.id}`, { contactos: [
+  { nombre: "Gimena", telefono: "5493850000001", principal: true }, { nombre: "Analía", telefono: "+54 9 385 000-0077" },
+] }, T.compras);
+check("el corralón queda con dos teléfonos y el principal sigue siendo el mismo", conDos.status === 200 && conDos.data?.telefono === "5493850000001" && conDos.data?.contactos?.length === 2, corto(conDos.data));
+const marca3 = MARCA_IA + JSON.stringify(lectura({ total_final_texto: "6900", total_final_incluye_iva: true }));
+await aviso(avisoDeMeta([{ from: "5493850000077", type: "text", text: { body: `Por el ${NUM}-1 te lo dejo en $6900 ${marca3}` } }]));
+check("la respuesta desde el otro teléfono se reconoce como del corralón y va a su cotización",
+  await hasta(async () => Number((await leer(C1))?.total_final) === 6900), corto(await leer(C1)));
+
 ia.cerrar(); meta.cerrar();
 console.log(`\n${ok} pasaron, ${fail} fallaron`);
 process.exit(fail ? 1 : 0);
